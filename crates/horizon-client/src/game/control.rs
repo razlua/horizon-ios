@@ -244,6 +244,11 @@ impl Game<'_> {
     /// Nothing here is a key — the caller drops control characters. `Err` when
     /// no text box of the screen takes them.
     pub(super) fn type_chars_into_screen(&mut self, text: &str) -> Result<()> {
+        // A server's dialog (a login form) is over every screen. iOS's system keyboard types
+        // through here: its characters come with no physical key, which `dialog_key` needs.
+        if self.dialog_type(text) {
+            return Ok(());
+        }
         if self.book.is_some() {
             self.book_type(text);
             return Ok(());
