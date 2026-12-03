@@ -1,13 +1,14 @@
 //! iOS: controllers (Xbox, PlayStation, MFi, Switch Pro), a hardware keyboard and a mouse,
 //! through Apple's GameController framework. gilrs has no iOS backend, and winit's iOS backend
 //! sends no keys and no mouse. Everything here is polled once a frame from the game's loop on the
-//! main thread, as the framework's objects want; only the mouse's movement comes in a handler,
-//! added up until the next poll.
+//! main thread, as the framework's objects want; only the mouse's movement and buttons come in
+//! handlers, kept until the next poll.
 use std::ptr::NonNull;
 use std::sync::Mutex;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
+use objc2::runtime::Bool;
 use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCDevice, GCExtendedGamepad, GCKeyboard, GCMouse,
     GCMouseInput,
@@ -170,6 +171,10 @@ pub struct Mouse {
 /// The movement the handler added up since the last poll, and the mouse it was set on.
 static MOVED: Mutex<[f64; 2]> = Mutex::new([0.0; 2]);
 static HANDLED: Mutex<Option<usize>> = Mutex::new(None);
+/// The buttons (left, right, middle) as their handlers last said, and which were pressed since
+/// the last poll.
+static BUTTONS: Mutex<[bool; 3]> = Mutex::new([false; 3]);
+static CLICKED: Mutex<[bool; 3]> = Mutex::new([false; 3]);
 
 /// The mouse played with last, if there is one.
 pub fn mouse() -> Option<Mouse> {
@@ -189,16 +194,41 @@ pub fn mouse() -> Option<Mouse> {
             input.setMouseMovedHandler(RcBlock::as_ptr(&block));
             // The framework copies the handler; this one stays alive with it for good.
             std::mem::forget(block);
+            // The buttons too: with the pointer locked, polling `isPressed` alone doesn't see the
+            // clicks (hitting and placing did nothing), and a click shorter than a frame needs
+            // latching anyway.
+            let buttons = [
+                Some(input.leftButton()),
+                input.rightButton(),
+                input.middleButton(),
+            ];
+            for (i, button) in buttons.into_iter().enumerate() {
+                let Some(button) = button else { continue };
+                let block = RcBlock::new(
+                    move |_button: NonNull<GCControllerButtonInput>, _value: f32, down: Bool| {
+                        let down = down.as_bool();
+                        BUTTONS.lock().unwrap_or_else(|e| e.into_inner())[i] = down;
+                        if down {
+                            CLICKED.lock().unwrap_or_else(|e| e.into_inner())[i] = true;
+                        }
+                    },
+                );
+                button.setPressedChangedHandler(RcBlock::as_ptr(&block));
+                std::mem::forget(block);
+            }
             *handled = Some(id);
         }
         let moved = std::mem::take(&mut *MOVED.lock().unwrap_or_else(|e| e.into_inner()));
+        let held = *BUTTONS.lock().unwrap_or_else(|e| e.into_inner());
+        let clicked = std::mem::take(&mut *CLICKED.lock().unwrap_or_else(|e| e.into_inner()));
+        let polled = [
+            pressed(&input.leftButton()),
+            optional(input.rightButton()),
+            optional(input.middleButton()),
+        ];
         Some(Mouse {
             moved,
-            buttons: [
-                pressed(&input.leftButton()),
-                optional(input.rightButton()),
-                optional(input.middleButton()),
-            ],
+            buttons: std::array::from_fn(|i| polled[i] || held[i] || clicked[i]),
         })
     }
 }
