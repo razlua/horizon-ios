@@ -3,8 +3,8 @@
 //! buttons (`key <name> down|up`), so F3, chat, hotbar keys and mods' keys behave as on a
 //! keyboard. While a text box has the focus, the system's text input types into it, so only the
 //! keys it doesn't take come from here. The mouse turns the view and its buttons attack and use in
-//! the world; in menus the iPad's pointer already clicks as a touch. The controller itself is the
-//! pad (pad.rs).
+//! the world; in menus the iPad's pointer already clicks as a touch, and moves the game's pointer
+//! as it hovers (`ios_gamecontroller::hover`). The controller itself is the pad (pad.rs).
 use super::Game;
 use super::event_loop::EventLoopCtl;
 use super::input_trace::InputOrigin;
@@ -46,6 +46,9 @@ impl Game<'_> {
         }
         self.ios_keyboard_frame(event_loop);
         self.ios_mouse_frame(event_loop);
+        if let Some(points) = gc::hover() {
+            self.pointer_hover(event_loop, points);
+        }
     }
 
     fn ios_keyboard_frame(&mut self, event_loop: &dyn EventLoopCtl) {

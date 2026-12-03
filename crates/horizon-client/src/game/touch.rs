@@ -1115,6 +1115,38 @@ impl Game<'_> {
         self.touch_outs(event_loop, id, outs, [inset_left, inset_top]);
     }
 
+    /// iPad: a mouse or trackpad pointer moved over a menu with no button down (`points`, the
+    /// window's, as `ios_gamecontroller::hover` gives them). The pointer moves as on a computer, so
+    /// a carried stack follows it and slots light up under it. In the world the mouse turns the view.
+    #[cfg(target_os = "ios")]
+    pub(super) fn pointer_hover(&mut self, event_loop: &dyn EventLoopCtl, points: [f64; 2]) {
+        if self.touch_world() {
+            return;
+        }
+        let (Some(window), Some(size)) = (self.window.clone(), self.touch_size()) else {
+            return;
+        };
+        // As winit gives a touch: the window's points in the view's pixels.
+        let scale = window.scale_factor();
+        let touch = Touch {
+            device_id: DeviceId::dummy(),
+            phase: TouchPhase::Moved,
+            location: winit::dpi::PhysicalPosition::new(points[0] * scale, points[1] * scale),
+            force: None,
+            id: 0,
+        };
+        let at = touch_pixels(&window, size, &touch);
+        let [inset_left, inset_top, _, _] = self.safe_insets();
+        let inset_top = inset_top - self.chat_lift(size) * HudBatch::new(size).scale;
+        let id = window.id();
+        self.touch_outs(
+            event_loop,
+            id,
+            vec![Out::Cursor(at)],
+            [inset_left, inset_top],
+        );
+    }
+
     /// Each frame: a list let go mid-swipe keeps gliding.
     pub(super) fn touch_frame(&mut self, event_loop: &dyn EventLoopCtl) {
         if !Controls::enabled() {

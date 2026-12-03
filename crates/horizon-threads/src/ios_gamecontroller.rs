@@ -262,6 +262,105 @@ pub fn lock_pointer(lock: bool) {
     }
 }
 
+/// `CGPoint` (`CGFloat` is a double on 64-bit iOS).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+// SAFETY: two doubles, laid out as UIKit's `CGPoint`.
+unsafe impl objc2::Encode for Point {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+
+/// Where the pointer last hovered (no button down), in the window's points, not yet taken.
+static HOVER: Mutex<Option<[f64; 2]>> = Mutex::new(None);
+static HOVER_ADDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The hover recognizer's action, added to winit's view controller (`hover`).
+extern "C-unwind" fn hovered(
+    _this: &objc2::runtime::AnyObject,
+    _sel: objc2::runtime::Sel,
+    recognizer: *mut objc2::runtime::AnyObject,
+) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    if recognizer.is_null() {
+        return;
+    }
+    // SAFETY: UIKit calls the action on the main thread with its recognizer.
+    unsafe {
+        // UIGestureRecognizerStateBegan and Changed: the pointer is over the view.
+        let state: isize = msg_send![recognizer, state];
+        if state == 1 || state == 2 {
+            let at: Point =
+                msg_send![recognizer, locationInView: std::ptr::null_mut::<AnyObject>()];
+            *HOVER.lock().unwrap_or_else(|e| e.into_inner()) = Some([at.x, at.y]);
+        }
+    }
+}
+
+/// iPad: where a mouse or trackpad pointer moved with no button down since the last call, in the
+/// window's points (as winit's touches, before its scale). winit's iOS backend sends touches only,
+/// so without this a stack carried in a menu stays put until the next click. The first call adds
+/// a `UIHoverGestureRecognizer` to the game's view; nothing on an iPhone.
+pub fn hover() -> Option<[f64; 2]> {
+    use objc2::runtime::{AnyClass, AnyObject, Imp};
+    use objc2::{class, msg_send, sel};
+    use std::sync::atomic::Ordering;
+    if !HOVER_ADDED.load(Ordering::Relaxed) {
+        // SAFETY: UIKit calls on the main thread, where the game's loop runs; each pointer is
+        // checked. The method is an `(id, SEL, id) -> void` ("v@:@") added to the controller's
+        // class, which doesn't have one; the cast is to the runtime's untyped `IMP`.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+            let window: *mut AnyObject = if app.is_null() {
+                std::ptr::null_mut()
+            } else {
+                msg_send![app, keyWindow]
+            };
+            let controller: *mut AnyObject = if window.is_null() {
+                std::ptr::null_mut()
+            } else {
+                msg_send![window, rootViewController]
+            };
+            let view: *mut AnyObject = if controller.is_null() {
+                std::ptr::null_mut()
+            } else {
+                msg_send![controller, view]
+            };
+            // The window comes up a few frames in: try again next time.
+            if view.is_null() {
+                return None;
+            }
+            HOVER_ADDED.store(true, Ordering::Relaxed);
+            let recognizer_class = AnyClass::get(c"UIHoverGestureRecognizer")?;
+            let action: extern "C-unwind" fn(&AnyObject, objc2::runtime::Sel, *mut AnyObject) =
+                hovered;
+            let imp: Imp = std::mem::transmute(action);
+            let class: *const AnyClass = msg_send![controller, class];
+            objc2::ffi::class_addMethod(
+                class as *mut AnyClass,
+                sel!(horizonHover:),
+                imp,
+                c"v@:@".as_ptr(),
+            );
+            let recognizer: *mut AnyObject = msg_send![recognizer_class, alloc];
+            let recognizer: *mut AnyObject =
+                msg_send![recognizer, initWithTarget: controller, action: sel!(horizonHover:)];
+            if recognizer.is_null() {
+                return None;
+            }
+            // The view keeps the recognizer for good; this +1 is never given back.
+            let _: () = msg_send![view, addGestureRecognizer: recognizer];
+        }
+    }
+    HOVER.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
