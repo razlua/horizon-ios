@@ -54,6 +54,8 @@ at [horizon-rust/horizon releases](https://github.com/horizon-rust/horizon/relea
 - A server's login form (AuthMe and other dialogs with a text box) takes what you type on the
   iPhone's or iPad's keyboard. It used to drop every letter.
 - iPad with a mouse: left and right click hit and place blocks in the world again.
+- iPad with a mouse or trackpad: in a chest or the inventory, a picked-up stack follows the pointer
+  as on a computer, and slots light up under it. It used to stay put until the next click.
 - The villager trading list scrolls when you drag it. A tap still picks a trade.
 - The render distance no longer drops to 2 and stays there, and it no longer drops early: the
   memory guard steps down only when less than 200 MB is left, so an iPhone 17 keeps 29 instead of
