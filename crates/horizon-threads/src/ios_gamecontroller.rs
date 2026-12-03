@@ -159,6 +159,12 @@ pub fn keys_down() -> Vec<&'static str> {
     }
 }
 
+/// A hardware keyboard or a mouse is connected now, used or not.
+pub fn keyboard_or_mouse() -> bool {
+    // SAFETY: class reads on the main thread.
+    unsafe { GCKeyboard::coalescedKeyboard().is_some() || GCMouse::current().is_some() }
+}
+
 /// A mouse now: its movement since the last poll (right and down positive, in points) and its
 /// buttons (left, right, middle).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
