@@ -4,7 +4,7 @@
 //! keyboard. While a text box has the focus, the system's text input types into it, so only the
 //! keys it doesn't take come from here. The mouse turns the view and its buttons attack and use in
 //! the world; in menus the iPad's pointer already clicks as a touch. The controller itself is the
-//! pad (pad.rs).
+//! pad (pad.rs). While a keyboard or a mouse is connected the touch HUD stays hidden.
 use super::Game;
 use super::event_loop::EventLoopCtl;
 use super::input_trace::InputOrigin;
@@ -41,6 +41,7 @@ fn pad_moved(pad: &gc::Pad) -> bool {
 impl Game<'_> {
     /// Once a frame: the keyboard's keys and the mouse, and whether hardware drives the game.
     pub(super) fn ios_input_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.touch.keyboard_mouse = gc::keyboard_or_mouse();
         if gc::pad().is_some_and(|(pad, _, _)| pad_moved(&pad)) {
             self.touch.hardware = true;
         }

@@ -625,6 +625,9 @@ pub(super) struct Controls {
     /// A controller, a keyboard or a mouse drove the game last: the touch HUD steps aside until
     /// a finger touches the glass again (ios_input.rs).
     pub(super) hardware: bool,
+    /// A hardware keyboard or a mouse is connected: the touch HUD stays hidden, touches or not,
+    /// until it is unplugged (ios_input.rs).
+    pub(super) keyboard_mouse: bool,
     /// The hardware keyboard's keys and the mouse's buttons the game last heard as held.
     pub(super) hardware_keys: Vec<&'static str>,
     pub(super) hardware_mouse: [bool; 3],
@@ -737,9 +740,13 @@ impl Controls {
                 if let Some(i) = known {
                     self.lift(i, at, false, now, layout, &mut out);
                 }
-                let role = if inside(layout.escape, [at[0] as f32, at[1] as f32]) {
+                // With a keyboard or mouse the buttons are hidden, so a finger only looks.
+                let buttons = !self.keyboard_mouse;
+                let role = if buttons && inside(layout.escape, [at[0] as f32, at[1] as f32]) {
                     out.push(Out::Escape);
                     Role::Escape
+                } else if world && !buttons {
+                    Role::Look
                 } else if world {
                     self.world_role(at, layout)
                 } else if self.fingers.is_empty() {
@@ -1361,8 +1368,9 @@ impl Game<'_> {
         if self.touch.editor.is_some() {
             return self.draw_touch_editor(batch);
         }
-        // A controller, keyboard or mouse plays: the buttons step aside until the next touch.
-        if self.touch.hardware {
+        // A controller, keyboard or mouse plays: the buttons step aside until the next touch,
+        // or for as long as a keyboard or mouse is connected.
+        if self.touch.hardware || self.touch.keyboard_mouse {
             return;
         }
         let s = batch.scale;
@@ -1505,6 +1513,32 @@ mod tests {
             assert!(c.touch(1, TouchPhase::Ended, away, t0, world, &l).is_empty());
             assert_eq!(c.poll(), PadState::default());
         }
+    }
+
+    #[test]
+    fn with_a_keyboard_or_mouse_the_hidden_buttons_take_no_fingers() {
+        let (l, t0) = (layout(), Instant::now());
+        let [x, y, w, h] = l.escape;
+        let esc = [f64::from(x + w / 2.0), f64::from(y + h / 2.0)];
+        let mut c = Controls {
+            keyboard_mouse: true,
+            ..Controls::default()
+        };
+        // Esc and a button in the world only turn the view.
+        assert!(c.touch(1, TouchPhase::Started, esc, t0, true, &l).is_empty());
+        assert!(!c.escape_held());
+        let jump = centre(&l, l.keys[0].label);
+        assert!(c.touch(2, TouchPhase::Started, jump, t0, true, &l).is_empty());
+        assert_eq!(c.poll(), PadState::default());
+        // In a screen a tap still clicks.
+        let mut c = Controls {
+            keyboard_mouse: true,
+            ..Controls::default()
+        };
+        assert_eq!(
+            c.touch(1, TouchPhase::Started, [300.0, 200.0], t0, false, &l),
+            [Out::Cursor([300.0, 200.0])]
+        );
     }
 
     #[test]
