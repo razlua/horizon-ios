@@ -51,6 +51,8 @@ at [horizon-rust/horizon releases](https://github.com/horizon-rust/horizon/relea
 
 ### Fixed
 
+- A server's login form (AuthMe and other dialogs with a text box) takes what you type on the
+  iPhone's or iPad's keyboard. It used to drop every letter.
 - The villager trading list scrolls when you drag it. A tap still picks a trade.
 - The render distance no longer drops to 2 and stays there, and it no longer drops early: the
   memory guard steps down only when less than 200 MB is left, so an iPhone 17 keeps 29 instead of
