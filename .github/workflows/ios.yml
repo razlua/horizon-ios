@@ -81,11 +81,18 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -x "$RUNNER_TEMP/mixins/bin/horizon-mixins" ]; then
-            cargo install --locked --git https://github.com/horizon-rust/horizon-mixins \
-              --rev e8cd0aa38cffef49cb2e088ef716baa107148c02 --root "$RUNNER_TEMP/mixins" horizon-mixins-cli
+            # horizon-rust/horizon-mixins is no longer public: without it, build without the
+            # native mods, as the simulator job does.
+            if ! cargo install --locked --git https://github.com/horizon-rust/horizon-mixins \
+              --rev e8cd0aa38cffef49cb2e088ef716baa107148c02 --root "$RUNNER_TEMP/mixins" horizon-mixins-cli; then
+              echo "::warning::horizon-mixins unavailable: building without the native mods"
+              echo "NATIVE_MODS=off" >> "$GITHUB_ENV"
+              exit 0
+            fi
           fi
           "$RUNNER_TEMP/mixins/bin/horizon-mixins" --version
       - name: Native mods
+        if: env.NATIVE_MODS != 'off'
         run: |
           set -euo pipefail
           python3 tools/ios/native-mods.py fetch "$RUNNER_TEMP/mods"
@@ -106,11 +113,11 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS: -C target-cpu=apple-a11
-        run: >
-          cd "$RUNNER_TEMP/stage" &&
-          cargo build --release --target aarch64-apple-ios
-          -p horizon-client --bin horizon-client
-          --no-default-features --features audio
+        run: |
+          if [ "${NATIVE_MODS:-}" != off ]; then cd "$RUNNER_TEMP/stage"; fi
+          cargo build --release --target aarch64-apple-ios \
+            -p horizon-client --bin horizon-client \
+            --no-default-features --features audio
       - name: Package
         env:
           HORIZON_IOS_BUILD: ${{ github.run_number }}
