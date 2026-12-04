@@ -51,6 +51,7 @@ at [horizon-rust/horizon releases](https://github.com/horizon-rust/horizon/relea
 
 ### Fixed
 
+- iPad with a mouse or trackpad: the wheel works, for the hotbar in the world and for lists in menus.
 - The villager trading list scrolls when you drag it. A tap still picks a trade.
 - The render distance no longer drops to 2 and stays there, and it no longer drops early: the
   memory guard steps down only when less than 200 MB is left, so an iPhone 17 keeps 29 instead of

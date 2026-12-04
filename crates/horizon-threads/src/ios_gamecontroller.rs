@@ -203,6 +203,42 @@ pub fn mouse() -> Option<Mouse> {
     }
 }
 
+/// The wheel's turn since the last poll (right and up positive), and the mouse it was set on.
+static SCROLL: Mutex<[f64; 2]> = Mutex::new([0.0; 2]);
+static SCROLL_HANDLED: Mutex<Option<usize>> = Mutex::new(None);
+
+/// The mouse wheel (or a trackpad's two-finger scroll) since the last poll, in the lines a
+/// window's `MouseScrollDelta::LineDelta` counts: right and up positive. Zero without a mouse.
+pub fn scroll() -> [f64; 2] {
+    // SAFETY: class and property reads on the main thread; the handler is set once a mouse.
+    unsafe {
+        let Some(input) = GCMouse::current().and_then(|m| m.mouseInput()) else {
+            return [0.0; 2];
+        };
+        let id = Retained::as_ptr(&input) as usize;
+        let mut handled = SCROLL_HANDLED.lock().unwrap_or_else(|e| e.into_inner());
+        if *handled != Some(id) {
+            // shortcut: assumes GameController gives the vertical wheel on the first axis,
+            // negative for up, and the horizontal on the second, and about a line a notch; not
+            // yet checked on an iPad: swap or flip the axes here if it scrolls the wrong way.
+            let block = RcBlock::new(
+                |_pad: NonNull<objc2_game_controller::GCControllerDirectionPad>, x: f32, y: f32| {
+                    let mut scroll = SCROLL.lock().unwrap_or_else(|e| e.into_inner());
+                    scroll[0] += f64::from(y);
+                    scroll[1] -= f64::from(x);
+                },
+            );
+            input
+                .scroll()
+                .setValueChangedHandler(RcBlock::as_ptr(&block));
+            // The framework copies the handler; this one stays alive with it for good.
+            std::mem::forget(block);
+            *handled = Some(id);
+        }
+        std::mem::take(&mut *SCROLL.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
 /// The game wants the iPad's pointer locked: in the world, with a mouse.
 static POINTER_LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
