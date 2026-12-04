@@ -51,6 +51,26 @@ impl Game<'_> {
         if let Some(points) = gc::hover() {
             self.pointer_hover(event_loop, points);
         }
+        self.ios_wheel_frame(event_loop);
+    }
+
+    /// The mouse wheel: the hotbar in the world, lists and the creative tabs in menus, as a
+    /// window's wheel. winit's iOS backend sends none.
+    fn ios_wheel_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        let [x, y] = gc::scroll();
+        if x == 0.0 && y == 0.0 {
+            return;
+        }
+        let Some(id) = self.window.as_ref().map(|w| w.id()) else {
+            return;
+        };
+        let event = WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta: winit::event::MouseScrollDelta::LineDelta(x as f32, y as f32),
+            phase: winit::event::TouchPhase::Moved,
+        };
+        self.handle_window_event(event_loop, id, event, InputOrigin::User);
+        self.touch.hardware = true;
     }
 
     fn ios_keyboard_frame(&mut self, event_loop: &dyn EventLoopCtl) {
