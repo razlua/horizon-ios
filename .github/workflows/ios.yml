@@ -81,8 +81,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -x "$RUNNER_TEMP/mixins/bin/horizon-mixins" ]; then
-            cargo install --locked --git https://github.com/horizon-rust/horizon-mixins \
-              --rev e8cd0aa38cffef49cb2e088ef716baa107148c02 --root "$RUNNER_TEMP/mixins" horizon-mixins-cli
+            # horizon-mixins at e8cd0aa, kept in this repo's mods-cache release since the
+            # horizon-rust organisation went private; the hash pins the source.
+            src="$RUNNER_TEMP/mixins-src"; mkdir -p "$src"
+            curl -fsSL -o "$src/m.tar.gz" \
+              https://github.com/razlua/horizon-ios/releases/download/mods-cache/horizon-mixins-e8cd0aa.tar.gz
+            echo "9dfe9b095ca6b16729e16329348087767314f244fac7aedb5143d83f007f32bb  $src/m.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$src/m.tar.gz" -C "$src" --strip-components 1
+            cargo install --locked --path "$src/crates/horizon-mixins-cli" --root "$RUNNER_TEMP/mixins"
           fi
           "$RUNNER_TEMP/mixins/bin/horizon-mixins" --version
       - name: Native mods
