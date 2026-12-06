@@ -104,6 +104,24 @@ def notices(work):
         lines.append(f"| `{mod_id}` | {version} | {license_} | {source} |")
     with open(os.path.join(ROOT, "NATIVE_MODS.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
+    # The launcher's Mods tab: each mod with its name and summary (native-mods-info.json, from
+    # the registry's index), in the app beside NATIVE_MODS.md.
+    info_path = os.path.join(ROOT, "tools", "ios", "native-mods-info.json")
+    info = json.load(open(info_path, encoding="utf-8")) if os.path.isfile(info_path) else {}
+    mods = []
+    for mod_id, version, _, _, license_, source in listed():
+        about = info.get(mod_id, {})
+        mods.append({
+            "id": mod_id,
+            "name": about.get("name", mod_id),
+            "summary": about.get("summary", ""),
+            "authors": about.get("authors", []),
+            "version": version,
+            "license": license_,
+            "source": source,
+        })
+    with open(os.path.join(ROOT, "native-mods.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(mods, f, ensure_ascii=False)
 
 
 def main():

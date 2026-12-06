@@ -61,6 +61,12 @@ pub enum LauncherAction {
     /// The skin changer's Upload: the PNG the launcher saved (`.skin-upload.png` in the game
     /// folder) as the skin of the saved account at `index`, on the slim or the classic model.
     SkinUpload { index: usize, slim: bool },
+    /// The Mods tab: mod `id` (built in, or a content mod in `horizon-mods`) turned on or off.
+    Mod { id: String, on: bool },
+    /// The Mods tab's Turn all off: every built-in mod off.
+    ModsAllOff,
+    /// The Mods tab added or removed files (Files import, Delete): list them again.
+    ModsRescan,
 }
 
 /// The width and height of a PNG, from its header. None for anything else.
@@ -120,6 +126,21 @@ pub fn parse_launcher_action(text: &str) -> Option<LauncherAction> {
                 slim,
             });
         }
+        "mod" => {
+            let (id, on) = arg?.split_once('=')?;
+            let on = match on {
+                "on" => true,
+                "off" => false,
+                _ => return None,
+            };
+            // Mod ids are `[a-z0-9_]`: nothing else reaches horizon-mods.txt.
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+                return None;
+            }
+            return Some(LauncherAction::Mod { id: id.to_owned(), on });
+        }
+        "mods_all_off" => return Some(LauncherAction::ModsAllOff),
+        "mods_rescan" => return Some(LauncherAction::ModsRescan),
         "set" => {
             let (key, value) = arg?.split_once('=')?;
             return Some(LauncherAction::Setting {
@@ -165,6 +186,13 @@ mod launcher_tests {
         assert_eq!(parse_launcher_action("play"), None);
         assert_eq!(parse_launcher_action("play:x"), None);
         assert_eq!(parse_launcher_action("fly"), None);
+        assert_eq!(parse_launcher_action("mod:appleskin=on"), Some(LauncherAction::Mod { id: "appleskin".into(), on: true }));
+        assert_eq!(parse_launcher_action("mod:coords_hud=off"), Some(LauncherAction::Mod { id: "coords_hud".into(), on: false }));
+        assert_eq!(parse_launcher_action("mod:appleskin=maybe"), None);
+        assert_eq!(parse_launcher_action("mod:a.b=on"), None);
+        assert_eq!(parse_launcher_action("mod:x\nmod.y=on"), None);
+        assert_eq!(parse_launcher_action("mods_all_off"), Some(LauncherAction::ModsAllOff));
+        assert_eq!(parse_launcher_action("mods_rescan"), Some(LauncherAction::ModsRescan));
     }
 
     #[test]

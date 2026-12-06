@@ -1,0 +1,415 @@
+{
+ "accurate_block_placement": {
+  "authors": [
+   "Lutziano888"
+  ],
+  "name": "Accurate Block Placement",
+  "summary": "Hold right click with a block and every new spot you look at gets one, however fast you move."
+ },
+ "appleskin": {
+  "authors": [
+   "sillysoufi"
+  ],
+  "name": "AppleSkin",
+  "summary": "Shows how much HP, hunger, and saturation will be restored."
+ },
+ "armor_status": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Armor Status",
+  "summary": "Displays equipped armor & held items with authentic Java durability colors."
+ },
+ "armorhud": {
+  "authors": [
+   "Thomas9950"
+  ],
+  "name": "Armor HUD",
+  "summary": "Your worn armor and its durability in a column left to the off-hand slot."
+ },
+ "ayynoxs_map_pack": {
+  "authors": [
+   "DenoxyYT (Ayynox)"
+  ],
+  "name": "ayynoxs map pack",
+  "summary": "Minimap and full-screen world map with waypoints, cave layers and opt-in map sharing between players."
+ },
+ "baritone": {
+  "authors": [
+   "luhnox (this port); Baritone by leijurv and the Baritone contributors"
+  ],
+  "name": "Baritone",
+  "summary": "A Rust port of the Baritone pathfinder: #goto, #mine, #farm, #build, #explore, #follow, #elytra and the rest."
+ },
+ "blockscope": {
+  "authors": [
+   "Domanffe"
+  ],
+  "name": "Blockscope",
+  "summary": "The block under your crosshair: its name, id, distance and icon, plus hardness, states and a container's slots."
+ },
+ "blood_particles": {
+  "authors": [
+   "Bogdan_Tokarev"
+  ],
+  "name": "Blood Particles",
+  "summary": "Blood particles upon a mob hit"
+ },
+ "chat_animation": {
+  "authors": [
+   "tariksabanuz"
+  ],
+  "name": "ChatAnimationHorizon",
+  "summary": "ChatAnimation for Horizon"
+ },
+ "chat_heads_rust": {
+  "authors": [
+   "Demerobit"
+  ],
+  "name": "Chat Heads Horizon",
+  "summary": "Chat Heads displays player heads in the chat before the players name making it easier to see who is writing"
+ },
+ "chatheads": {
+  "authors": [
+   "Domanffe"
+  ],
+  "name": "ChatHeads",
+  "summary": "A player's head left of every chat line they wrote."
+ },
+ "cinematic_interactions": {
+  "authors": [
+   "tariksabanuz"
+  ],
+  "name": "Cinematic Interactions",
+  "summary": "Using a crafting table, furnace, anvil, enchanting table and more moves the camera in close for a cinematic, hands-on scene."
+ },
+ "classic_zoom": {
+  "authors": [
+   "Surge"
+  ],
+  "name": "Classic Zoom",
+  "summary": "Hold V to zoom 3x, scroll for more, release to snap back. Instant, no settings, inspired by WI Zoom."
+ },
+ "connected_textures": {
+  "authors": [
+   "tariksabanuz"
+  ],
+  "name": "ContinuityHorizon",
+  "summary": "Continuity for Horizon"
+ },
+ "coords_hud": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "Coordinates HUD",
+  "summary": "Your coordinates and facing in a corner of the screen."
+ },
+ "crosshair_indicator": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Crosshair Indicator",
+  "summary": "Dynamic target reach awareness: visual feedback on your crosshair when hovering over an entity in attack range."
+ },
+ "customhud": {
+  "authors": [
+   "SCARABOCCHIO100"
+  ],
+  "name": "Beautiful Day Counter",
+  "summary": "A lightweight day counter, clock and day/night cycle bar for the HUD, with an in-game settings screen."
+ },
+ "deepbore_quarry_native": {
+  "authors": [
+   "bioneisme"
+  ],
+  "name": "Deepbore Quarry",
+  "summary": "A machine that digs a square pit down to bedrock on furnace fuel and fills a chest, under a moving gantry with a drill."
+ },
+ "enchantmenthints": {
+  "authors": [
+   "d3grando"
+  ],
+  "name": "Enchantment Hints",
+  "summary": "A short description under every enchantment in item tooltips, in English and Russian."
+ },
+ "fast_trading": {
+  "authors": [
+   "sparticle62ops"
+  ],
+  "name": "Fast Trading",
+  "summary": "A speed-trade button on the merchant screen repeats the selected trade as fast as the settings allow."
+ },
+ "flair": {
+  "authors": [
+   "_idom_"
+  ],
+  "name": "Flair",
+  "summary": "Custom accessory mod"
+ },
+ "fps_overlay": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "FPS Counter",
+  "summary": "Frames per second in a corner of the screen, with the minimum and the 1% low."
+ },
+ "freecam_plus": {
+  "authors": [
+   "_idom_"
+  ],
+  "name": "Freecam+",
+  "summary": "Fly the camera anywhere while your player stays perfectly still."
+ },
+ "freelook": {
+  "authors": [
+   "Krzysix17"
+  ],
+  "name": "Freelook",
+  "summary": "Hold a key for a third person camera you can look around in"
+ },
+ "fullbright": {
+  "authors": [
+   "bezi5kt"
+  ],
+  "name": "MoreGamma",
+  "summary": "Brightness past 100%: set your own gamma with /gamma, or toggle full brightness with /fullbright."
+ },
+ "fullbright_horizon": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Fullbright",
+  "summary": "Toggle maximum 1000% gamma cave and night brightness with smooth fade via keybind G."
+ },
+ "fullbright_nofog": {
+  "authors": [
+   "Nirokx"
+  ],
+  "name": "Fullbright & NoFog",
+  "summary": "Toggle full brightness and the world's fog with a key (G / N), /fullbright or /nofog."
+ },
+ "hud_plus": {
+  "authors": [
+   "oxi-does-dev"
+  ],
+  "name": "HUD+",
+  "summary": "One fully configurable HUD with a drag-and-drop editor and four views per module."
+ },
+ "inventory_profiles": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Inventory Profiles",
+  "summary": "R-key & UI sorting (Category, A-Z, Count, ID), Auto-Refill depleted stacks, Tool Break Protection, and Quick-Stack to chests."
+ },
+ "inventory_wizard": {
+  "authors": [
+   "VanishingTacos"
+  ],
+  "name": "InventoryWizard",
+  "summary": "InventoryWizard's one-click sorting as a native mod for Horizon"
+ },
+ "itemnew": {
+  "authors": [
+   "d3grando"
+  ],
+  "name": "Item New",
+  "summary": "Newly picked-up items glow in your hotbar and inventory until you look at them."
+ },
+ "jei": {
+  "authors": [
+   "enderliker"
+  ],
+  "name": "JEI for Horizon",
+  "summary": "An item and recipe viewer for Horizon: every item beside container screens, with search, recipes, uses, tooltips and bookmarks"
+ },
+ "keystrokes": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "Keystrokes",
+  "summary": "Your movement keys, mouse buttons and space bar in a corner, lit while held, with clicks per second."
+ },
+ "light_overlay": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Light Overlay",
+  "summary": "1:1 Light Overlay & MiniHUD (F7): visualizes mob-spawnable blocks with 3D Yellow (night spawn) and Red (always/cave spawn) crosses (X) or 3D light level numbers"
+ },
+ "living_camera": {
+  "authors": [
+   "selfmonoraque5"
+  ],
+  "name": "Living Camera",
+  "summary": "A camera that moves with you: it leans into strafes, sways on turns, dips on landing and bobs with your steps"
+ },
+ "lookat": {
+  "authors": [
+   "d3grando"
+  ],
+  "name": "LookAt",
+  "summary": "The block or mob under your crosshair as a vanilla tooltip: icon, name in your language, health, the tool it needs and where it comes from"
+ },
+ "map_preview": {
+  "authors": [
+   "selfmonoraque5"
+  ],
+  "name": "Map Preview",
+  "summary": "See a map's picture in its tooltip and in its inventory slot, so you can tell your maps apart"
+ },
+ "minelights": {
+  "authors": [
+   "MegaBytesMe"
+  ],
+  "name": "MineLights",
+  "summary": "MineLights is a Minecraft mod that brings RGB lighting integrations to Minecraft Java Edition and Horizon."
+ },
+ "minimap": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "Minimap",
+  "summary": "A map of the world around you in a corner of the screen."
+ },
+ "motion_blur": {
+  "authors": [
+   "levzzz5154"
+  ],
+  "name": "Motion Blur",
+  "summary": "Blurs what moves: mobs, players, items and vehicles along their own motion, with optional camera blur."
+ },
+ "mousetricks": {
+  "authors": [
+   "d3grando"
+  ],
+  "name": "Mouse Tricks",
+  "summary": "Inventory mouse tricks: drag to spread or gather, the wheel moves items one by one, and R sorts."
+ },
+ "movement_status": {
+  "authors": [
+   "Unidex101"
+  ],
+  "name": "Movement Status",
+  "summary": "Better toggle Sprint/Sneak display functionality"
+ },
+ "orbital": {
+  "authors": [
+   "Stink-O"
+  ],
+  "name": "Orbital Laser",
+  "summary": "Fifteen orbital strikes, from a laser to a Planet Killer: a designator, a wheel, and craters that stay."
+ },
+ "recipes": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "Recipes",
+  "summary": "Every item beside your inventory, with its recipes and uses."
+ },
+ "right_click_crops": {
+  "authors": [
+   "AyanoKaito"
+  ],
+  "name": "Right-Click Crops",
+  "summary": "Right-click harvest for 16 plant families, with replanting and individual settings."
+ },
+ "rightharvest": {
+  "authors": [
+   "Domanffe"
+  ],
+  "name": "RightClickHarvest",
+  "summary": "Right-click a ripe crop to pick it and sow it again."
+ },
+ "schematics": {
+  "authors": [
+   "Nirokx"
+  ],
+  "name": "Schematics",
+  "summary": "Load schematics in every common format, see them as ghost blocks in the world, check what is missing, paste them and save areas."
+ },
+ "seedcrackerx": {
+  "authors": [
+   "luhnox (this port); SeedCrackerX by 19MisterX98 and the SeedCrackerX contributors; the SeedFinding libraries by KaptainWutax and Neil and Matthew Bolan"
+  ],
+  "name": "SeedCrackerX",
+  "summary": "SeedCrackerX for Horizon: finds the world seed of a server from the structures you walk past, outlined through walls."
+ },
+ "serverify": {
+  "authors": [
+   "Louchatfroff"
+  ],
+  "name": "Serverify",
+  "summary": "Find Minecraft servers and add them to your Multiplayer list, from a page in your web browser."
+ },
+ "skins_3d": {
+  "authors": [
+   "_idom_"
+  ],
+  "name": "3D Skins",
+  "summary": "The outer layer of every player's skin drawn as real 3D pixels."
+ },
+ "speedrun_timer": {
+  "authors": [
+   "Demerobit"
+  ],
+  "name": "Speedrun Timer",
+  "summary": "Speedrun Timer Is a mod made to count the time it took you to beat the Game"
+ },
+ "spider_man": {
+  "authors": [
+   "wyddy7"
+  ],
+  "name": "Spider-Man",
+  "summary": "Web swinging, zips, wall running and parkour, tuned against the console games' feel."
+ },
+ "spotify_hud": {
+  "authors": [
+   "tomasmendes01"
+  ],
+  "name": "Spotify HUD",
+  "summary": "What Spotify is playing on your HUD, with play, pause, skip, shuffle, repeat and volume."
+ },
+ "status_effect_hud": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Status Effect HUD",
+  "summary": "1:1 Status Effect Bars & Inventory HUD+ Potion HUD: displays active potion/beacon effects with icons, Roman numeral amplifiers, color-coded mm:ss countdown time"
+ },
+ "toggle_sprint": {
+  "authors": [
+   "CayMac"
+  ],
+  "name": "Toggle Sprint",
+  "summary": "1:1 Better Sprinting & Lunar ToggleSprint HUD: toggle sprint and toggle sneak with [Sprinting (Toggled)] / [Key Held] / [Flying] status HUD and configurable Cre"
+ },
+ "wayfarer_stones_native": {
+  "authors": [
+   "bioneisme"
+  ],
+  "name": "Wayfarer Stones",
+  "summary": "Place stones around your world, activate them, and travel between the ones you know."
+ },
+ "waymap": {
+  "authors": [
+   "Aron"
+  ],
+  "name": "Waymap",
+  "summary": "Persistent client-side waypoints with 3D world markers, minimap dots, a native editor, and automatic death markers for Horizon."
+ },
+ "waypoints": {
+  "authors": [
+   "Nirokx"
+  ],
+  "name": "Waypoints",
+  "summary": "Place waypoints with N, manage them with M, and see their name and distance in the world."
+ },
+ "zoom": {
+  "authors": [
+   "Horizon"
+  ],
+  "name": "Zoom",
+  "summary": "Hold a key to zoom in; the mouse wheel zooms further while you hold it."
+ }
+}

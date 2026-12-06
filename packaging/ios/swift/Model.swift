@@ -19,6 +19,45 @@ struct LauncherState: Decodable {
     var last_crash: LastCrash?
     /// Profiles (crates/horizon-client/src/game/ios_instances.rs).
     var instances: InstancesState?
+    /// The Mods tab (ios_boot.rs, `launcher_mods`).
+    var mods: ModsState?
+}
+
+/// The built-in mods, the content mods in horizon-mods, and the packs beside them.
+struct ModsState: Decodable {
+    var built_in: [BuiltInMod]
+    var content: [ContentMod]
+    var resource_packs: [PackFile]
+    var shader_packs: [PackFile]
+}
+
+/// A native mod built into the app.
+struct BuiltInMod: Decodable, Identifiable {
+    var id: String
+    var name: String
+    var summary: String
+    var authors: [String]?
+    var version: String
+    var license: String
+    var source: String
+    var on: Bool
+}
+
+/// A content mod (`.hmod`) in Files > Ferrite > horizon-mods. No id when it can't be read.
+struct ContentMod: Decodable, Identifiable {
+    var id: String?
+    var name: String
+    var version: String?
+    var file: String
+    var on: Bool
+    var problem: String?
+}
+
+/// A resource or shader pack: its file name and its path in the game folder.
+struct PackFile: Decodable, Identifiable {
+    var name: String
+    var file: String
+    var id: String { file }
 }
 
 /// The profiles there are, and the chosen one (none: Default).

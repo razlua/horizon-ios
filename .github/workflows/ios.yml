@@ -185,7 +185,7 @@ jobs:
           # Each of the launcher's tabs (FERRITE_TAB, packaging/ios/swift/Launcher.swift).
           # --terminate-running-process waits for the last one to end: a plain terminate could
           # leave it closing while the next launched, and its screenshot came out black.
-          for tab in refresh settings about; do
+          for tab in mods refresh settings about; do
             SIMCTL_CHILD_FERRITE_TAB="$tab" xcrun simctl launch --terminate-running-process "$udid" "$bundle"
             sleep 15
             xcrun simctl io "$udid" screenshot "shots/tab-$tab.png" || true

@@ -52,6 +52,9 @@ struct RootView: View {
             PlayView(model: model)
                 .tabItem { Label("Play", systemImage: "play.fill") }
                 .tag("play")
+            ModsView(model: model)
+                .tabItem { Label("Mods", systemImage: "puzzlepiece.extension") }
+                .tag("mods")
             RefreshView(model: model)
                 .tabItem { Label("Refresh", systemImage: "arrow.clockwise") }
                 .tag("refresh")

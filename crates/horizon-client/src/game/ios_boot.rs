@@ -233,6 +233,84 @@ fn launcher_settings() -> serde_json::Value {
     })
 }
 
+/// The Mods tab: the native mods built into the app (`native-mods.json` in the bundle, written
+/// by tools/ios/native-mods.py), the content mods in the game folder's `horizon-mods`, and the
+/// resource and shader packs beside them, each with whether it is on. On and off are kept where
+/// the game reads them when Play starts it: `horizon-mods.txt` in the game folder.
+fn launcher_mods() -> serde_json::Value {
+    use horizon_client::mod_list::{self, ModList};
+    use serde_json::json;
+    let game = std::env::current_dir().unwrap_or_default();
+    let list = ModList::load(&game);
+    let built_in: Vec<serde_json::Value> = built_in_mods()
+        .into_iter()
+        .map(|mut m| {
+            let on = m["id"].as_str().is_some_and(|id| !list.native_off(id));
+            m["on"] = json!(on);
+            m
+        })
+        .collect();
+    let content: Vec<serde_json::Value> = horizon_mods::find(&game.join(mod_list::DIR))
+        .iter()
+        .map(|path| {
+            let file = relative(&game, path);
+            match horizon_mods::Package::read(path) {
+                Ok(p) => json!({
+                    "id": p.manifest.id,
+                    "name": p.manifest.name,
+                    "version": p.manifest.version,
+                    "file": file,
+                    "on": list.enabled.contains(&p.manifest.id),
+                }),
+                Err(e) => json!({ "file": file, "name": file, "problem": e, "on": false }),
+            }
+        })
+        .collect();
+    let packs = |dir: &str| -> Vec<serde_json::Value> {
+        let mut names: Vec<String> = std::fs::read_dir(game.join(dir))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+            .into_iter()
+            .map(|n| json!({ "name": n, "file": format!("{dir}/{n}") }))
+            .collect()
+    };
+    json!({
+        "built_in": built_in,
+        "content": content,
+        "resource_packs": packs("resourcepacks"),
+        "shader_packs": packs("shaderpacks"),
+    })
+}
+
+/// The native mods the app is built with, from the bundle's `native-mods.json` (none in a build
+/// without them).
+fn built_in_mods() -> Vec<serde_json::Value> {
+    static MODS: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+    MODS.get_or_init(|| {
+        let path = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.join("native-mods.json")));
+        path.and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+/// `path` under the game folder, with `/`, for the launcher.
+fn relative(game: &std::path::Path, path: &std::path::Path) -> String {
+    path.strip_prefix(game)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 /// The pairing file Refresh now uses: the first `.mobiledevicepairing` or `.plist` in the game
 /// folder's `pairing` (Files > Ferrite > pairing), which is made here so the player can find it.
 fn pairing_file() -> Option<std::path::PathBuf> {
@@ -916,6 +994,7 @@ impl Boot {
             "unpacking": shared.unpacking.then(|| json!({ "done": unpacked, "total": to_unpack })),
             "update": update,
             "settings": launcher_settings(),
+            "mods": launcher_mods(),
             "signer": ferrite_signer::state_json(),
             "pairing": pairing_file().is_some(),
             "last_crash": super::crash_watch::last(),
@@ -925,6 +1004,43 @@ impl Boot {
             },
         })
         .to_string()
+    }
+
+    /// The Mods tab turned mod `id` on or off: a built-in (native) mod's line says `true` or
+    /// `false`, a content mod's is there when on, as Options > Mods keeps them.
+    fn launcher_mod(&mut self, id: &str, on: bool) {
+        use horizon_client::mod_list::ModList;
+        let game = std::env::current_dir().unwrap_or_default();
+        let mut list = ModList::load(&game);
+        let native = built_in_mods().iter().any(|m| m["id"] == id);
+        if on {
+            list.disabled.remove(id);
+            list.enabled.insert(id.to_owned());
+        } else {
+            list.enabled.remove(id);
+            if native {
+                list.disabled.insert(id.to_owned());
+            }
+        }
+        list.save(&game);
+        log::info!("Horizon iOS: the launcher turned mod {id} {}", if on { "on" } else { "off" });
+        update(&self.state, |_| {});
+    }
+
+    /// The Mods tab's Turn all off: every built-in mod off.
+    fn launcher_mods_off(&mut self) {
+        use horizon_client::mod_list::ModList;
+        let game = std::env::current_dir().unwrap_or_default();
+        let mut list = ModList::load(&game);
+        for m in built_in_mods() {
+            if let Some(id) = m["id"].as_str() {
+                list.enabled.remove(id);
+                list.disabled.insert(id.to_owned());
+            }
+        }
+        list.save(&game);
+        log::info!("Horizon iOS: the launcher turned every built-in mod off");
+        update(&self.state, |_| {});
     }
 
     /// A setting the launcher's Settings tab changed, saved in the game's own files as the
@@ -1035,6 +1151,9 @@ impl Boot {
                 Some(LauncherAction::SignerSignOut) => ferrite_signer::sign_out(),
                 // No world is open while the launcher shows: the process ends, as the app
                 // switcher would end it.
+                Some(LauncherAction::Mod { id, on }) => self.launcher_mod(&id, on),
+                Some(LauncherAction::ModsAllOff) => self.launcher_mods_off(),
+                Some(LauncherAction::ModsRescan) => update(&self.state, |_| {}),
                 Some(LauncherAction::Close) => {
                     log::info!("Horizon iOS: closed from the launcher");
                     super::crash_watch::clear();
