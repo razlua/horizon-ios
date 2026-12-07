@@ -332,7 +332,7 @@ struct SettingsView: View {
                                 .foregroundStyle(Theme.secondary)
                         }
                     }
-                    Text("A world starts at 8 and climbs to this while the iPhone has memory for it.")
+                    Text("A world starts closer (8 to 12, by how much memory the iPhone allows) and climbs to this while there is memory for it.")
                         .font(.footnote)
                         .foregroundStyle(Theme.muted)
                     Divider().overlay(Theme.hairline)
