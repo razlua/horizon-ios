@@ -19,6 +19,7 @@ static HEAT_GUARD: AtomicBool = AtomicBool::new(true);
 static AUTO_SPRINT: AtomicBool = AtomicBool::new(false);
 static BUTTON_LOCK: AtomicBool = AtomicBool::new(false);
 static DPAD: AtomicBool = AtomicBool::new(false);
+static BEDROCK: AtomicBool = AtomicBool::new(false);
 static SCROLL_SPEED: AtomicU32 = AtomicU32::new(100);
 static GYRO: AtomicU32 = AtomicU32::new(0);
 
@@ -49,6 +50,9 @@ pub enum Item {
     AutoSprint,
     /// Only Hit and Use turn the view when their finger slides; the other buttons hold still.
     ButtonLock,
+    /// The touch buttons: Ferrite's own, or Bedrock Edition's (its places; a tap or a hold on the
+    /// world acts, the hotbar's slots are tapped).
+    Controls,
     /// Moving with the floating stick, or with a fixed D-pad (Bedrock's classic controls).
     Movement,
     /// How far a swipe scrolls a menu.
@@ -57,10 +61,11 @@ pub enum Item {
     GyroAim,
 }
 
-pub const ITEMS: [Item; 14] = [
+pub const ITEMS: [Item; 15] = [
     Item::SafeArea,
     Item::Opacity,
     Item::LookSpeed,
+    Item::Controls,
     Item::Movement,
     Item::AutoSprint,
     Item::ButtonLock,
@@ -118,6 +123,7 @@ fn load() {
                 "autoSprint" => AUTO_SPRINT.store(value == "true", Relaxed),
                 "buttonLock" => BUTTON_LOCK.store(value == "true", Relaxed),
                 "movement" => DPAD.store(value == "dpad", Relaxed),
+                "controls" => BEDROCK.store(value == "bedrock", Relaxed),
                 "scrollSpeed" => {
                     if let Some(v) = number().filter(|v| SCROLL_SPEEDS.contains(v)) {
                         SCROLL_SPEED.store(v, Relaxed);
@@ -136,7 +142,7 @@ fn load() {
 
 fn save() {
     let text = format!(
-        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\nvirtualMouse:{}\nheatGuard:{}\nautoSprint:{}\nbuttonLock:{}\nmovement:{}\nscrollSpeed:{}\ngyroAim:{}\n",
+        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\nvirtualMouse:{}\nheatGuard:{}\nautoSprint:{}\nbuttonLock:{}\nmovement:{}\nscrollSpeed:{}\ngyroAim:{}\ncontrols:{}\n",
         SAFE_AREA.load(Relaxed),
         OPACITY.load(Relaxed),
         LOOK_SPEED.load(Relaxed),
@@ -151,6 +157,7 @@ fn save() {
         if DPAD.load(Relaxed) { "dpad" } else { "stick" },
         SCROLL_SPEED.load(Relaxed),
         GYRO.load(Relaxed),
+        if BEDROCK.load(Relaxed) { "bedrock" } else { "ferrite" },
     );
     if let Err(e) = std::fs::write(FILE, text) {
         log::warn!("Horizon: {FILE} could not be saved: {e}");
@@ -229,6 +236,12 @@ pub fn dpad() -> bool {
     DPAD.load(Relaxed)
 }
 
+/// Whether the touch buttons are Bedrock Edition's (else Ferrite's own).
+pub fn bedrock() -> bool {
+    load();
+    BEDROCK.load(Relaxed)
+}
+
 /// How far a swipe scrolls a menu, against the default.
 pub fn scroll_speed() -> f32 {
     load();
@@ -297,6 +310,10 @@ pub fn label(item: Item) -> String {
         Item::HeatGuard => format!("Heat Guard: {}", on_off(HEAT_GUARD.load(Relaxed))),
         Item::AutoSprint => format!("Auto Sprint: {}", on_off(AUTO_SPRINT.load(Relaxed))),
         Item::ButtonLock => format!("Button Lock: {}", on_off(BUTTON_LOCK.load(Relaxed))),
+        Item::Controls => format!(
+            "Controls: {}",
+            if BEDROCK.load(Relaxed) { "Bedrock" } else { "Ferrite" }
+        ),
         Item::Movement => format!(
             "Movement: {}",
             if DPAD.load(Relaxed) { "D-pad" } else { "Stick" }
@@ -320,6 +337,7 @@ pub fn help(item: Item) -> &'static str {
         Item::HeatGuard => "Eases off when the phone runs hot.",
         Item::AutoSprint => "Sprint with the stick pushed full.",
         Item::ButtonLock => "Only Hit and Use turn the view.",
+        Item::Controls => "Ferrite's buttons or Bedrock's.",
         Item::Movement => "Floating stick or Bedrock D-pad.",
         Item::ScrollSpeed => "How far a swipe scrolls menus.",
         Item::GyroAim => "Tilt the phone to aim.",
@@ -366,6 +384,9 @@ pub fn cycle(item: Item, back: bool) {
         }
         Item::ButtonLock => {
             BUTTON_LOCK.fetch_xor(true, Relaxed);
+        }
+        Item::Controls => {
+            BEDROCK.fetch_xor(true, Relaxed);
         }
         Item::Movement => {
             DPAD.fetch_xor(true, Relaxed);

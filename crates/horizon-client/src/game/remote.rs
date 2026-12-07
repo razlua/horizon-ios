@@ -642,6 +642,9 @@ pub(super) struct Remote {
     /// `MultiPlayerGameMode.destroyBlockPos`, `.destroyProgress` and the face last sent: the block
     /// the break targets, which outlives the break itself.
     destroying: Option<([i32; 3], u8, f32)>,
+    /// Joined from the LAN list: someone's world opened to LAN, where Controls: Bedrock aims a
+    /// tap at the finger as in single player (`touch_aims`).
+    pub(super) lan: bool,
     /// `MultiPlayerGameMode.destroyingItem`: the held item key the break began with.
     destroying_item: String,
     /// `MultiPlayerGameMode.isDestroying`: a break is running. `destroying` keeps the target after
@@ -1040,6 +1043,7 @@ impl Game<'_> {
                 };
             });
         self.remote = Some(Remote {
+            lan,
             session,
             brand: "unknown".into(),
             features: vec!["minecraft:vanilla".into()],
@@ -10460,6 +10464,10 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 }
 
 impl Remote {
+    /// `MultiPlayerGameMode.destroyProgress`: how far the block being broken is, 0 to 1.
+    pub(super) fn break_progress(&self) -> Option<f32> {
+        self.destroying.map(|(_, _, progress)| progress)
+    }
     /// `PlayerInfo.getMessageValidator().updateAndValidate(message)` for `message.sender`.
     fn validate_chat(
         &mut self,

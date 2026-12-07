@@ -10,6 +10,11 @@
 //!   them as one more pad), and a finger anywhere else turns the view like a grabbed mouse. A
 //!   finger on a button turns the view too, so mining follows the thumb (with Button Lock, only
 //!   on Hit and Use). With Gyro Aim, turning the phone turns the view as well.
+//! - **Controls: Bedrock** (Extra Settings) puts the buttons where Bedrock Edition has them and
+//!   plays as it does: no Hit or Use; a tap on the world uses or places (or hits a mob), and a
+//!   finger held still breaks (or uses a mob, eats, draws a bow), aimed at the finger in the
+//!   player's own worlds and at the crosshair on servers (`touch_aims`). The hotbar's slots are
+//!   tapped, one held drops its stack, and Sneak locks with a double tap.
 //!
 //! The logic here is plain data in and out (`Controls::touch` returns what the game should do),
 //! so it is tested without a window.
@@ -41,6 +46,29 @@ const DOUBLE_TAP: Duration = Duration::from_millis(300);
 /// Gyro Aim: grabbed-mouse counts per radian the phone turns, at its Low speed. The game turns
 /// 0.15 degrees a count at the default mouse sensitivity, so the view follows the phone one to one.
 const GYRO_COUNTS: f64 = 180.0 / std::f64::consts::PI / 0.15;
+/// Controls: Bedrock: a finger held still this long on the world starts its hold (break, eat,
+/// use a mob); one let go sooner, unmoved, was a tap.
+const WORLD_HOLD: Duration = Duration::from_millis(280);
+/// Controls: Bedrock: a lifted finger's point still aims this long, for its tap's tick.
+const AIM_LINGER: Duration = Duration::from_millis(250);
+/// Controls: Bedrock: a hotbar slot held this long drops its whole stack.
+const DROP_HOLD: Duration = Duration::from_millis(1000);
+/// Controls: Bedrock: the number key of each hotbar slot.
+const HOTBAR_KEYS: [&[&str]; 9] = [
+    &["1"],
+    &["2"],
+    &["3"],
+    &["4"],
+    &["5"],
+    &["6"],
+    &["7"],
+    &["8"],
+    &["9"],
+];
+/// Drops the selected stack whole (Ctrl+Q).
+const DROP_STACK: &[&str] = &["ctrl", "q"];
+/// The sneak key, which Bedrock's Sneak holds down.
+const SNEAK_KEY: &[&str] = &["shift"];
 
 /// What a button on the glass does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,6 +79,8 @@ pub(super) enum Key {
     /// Keyboard keys (`horizon-ctl key`'s names), held in order while the finger stays: F1, F3,
     /// or a debug combination such as F3 then G.
     Keys(&'static [&'static str]),
+    /// Bedrock's Sneak: the sneak key while held; a double tap locks it down, another unlocks.
+    Sneak,
 }
 
 /// One action a touch button can have.
@@ -78,6 +108,7 @@ const fn action(id: &'static str, label: &'static str, name: &'static str, key: 
 pub(super) const ACTIONS: &[Action] = &[
     action("jump", "Jump", "Jump", Key::Pad(Button::South)),
     action("sneak", "Sneak", "Sneak", Key::Pad(Button::RightStick)),
+    action("sneak_bedrock", "Sneak", "Sneak (Bedrock)", Key::Sneak),
     action("use", "Use", "Use / place", Key::Trigger(0)),
     action("hit", "Hit", "Attack / mine", Key::Trigger(1)),
     action("inventory", "Inv", "Inventory", Key::Pad(Button::North)),
@@ -205,6 +236,13 @@ impl HudFile {
 
 /// The file the layouts are kept in, in the game folder.
 const LAYOUT_FILE: &str = "touch-controls.json";
+/// Controls: Bedrock's own layouts, so Ferrite's stay as they were.
+const BEDROCK_LAYOUT_FILE: &str = "touch-controls-bedrock.json";
+
+/// The file of the layouts of a style.
+fn layout_file(bedrock: bool) -> &'static str {
+    if bedrock { BEDROCK_LAYOUT_FILE } else { LAYOUT_FILE }
+}
 
 fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
     value
@@ -255,8 +293,8 @@ fn parse_layout(value: &serde_json::Value, defaults: &HudLayout) -> Option<HudLa
 
 /// The file, read against the default layout (for what it leaves out). The first Edit HUD kept
 /// one layout of buttons only: it is the first layout.
-fn load_layouts(defaults: &HudLayout) -> HudFile {
-    let Some(value) = std::fs::read_to_string(LAYOUT_FILE)
+fn load_layouts(defaults: &HudLayout, path: &str) -> HudFile {
+    let Some(value) = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
     else {
@@ -274,7 +312,7 @@ fn load_layouts(defaults: &HudLayout) -> HudFile {
     }
 }
 
-fn save_layouts(file: &HudFile) {
+fn save_layouts(file: &HudFile, path: &str) {
     let layout = |l: &Option<HudLayout>| match l {
         None => serde_json::Value::Null,
         Some(l) => serde_json::json!({
@@ -292,7 +330,7 @@ fn save_layouts(file: &HudFile) {
         "layouts": file.layouts.iter().map(layout).collect::<Vec<_>>(),
     })
     .to_string();
-    if let Err(e) = std::fs::write(LAYOUT_FILE, text) {
+    if let Err(e) = std::fs::write(path, text) {
         log::warn!("Horizon: the touch layout could not be saved: {e}");
     }
 }
@@ -338,6 +376,24 @@ pub(super) struct TouchPrefs {
     pub dpad: bool,
 }
 
+/// Which buttons a layout has: Ferrite's own or Bedrock Edition's (Extra Settings' Controls),
+/// and with Bedrock's, whether the player moves with the D-pad (no Sprint button) or the stick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Style {
+    pub bedrock: bool,
+    pub dpad: bool,
+}
+
+impl Style {
+    /// The Extra Settings in use.
+    pub(super) fn now() -> Self {
+        Self {
+            bedrock: horizon_client::ios_extras::bedrock(),
+            dpad: horizon_client::ios_extras::dpad(),
+        }
+    }
+}
+
 /// A button over the chat screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChatKey {
@@ -376,6 +432,10 @@ pub(super) struct Layout {
     pub opacity: f32,
     /// Over the chat screen, top right.
     pub chat_keys: Vec<(ChatKey, &'static str, [f32; 4])>,
+    /// Controls: Bedrock: its buttons, and what a finger does on the world and the hotbar.
+    pub bedrock: bool,
+    /// The hotbar, in window pixels: its slots are buttons with Controls: Bedrock.
+    pub hotbar: [f32; 4],
 }
 
 impl Layout {
@@ -387,6 +447,11 @@ impl Layout {
     /// The default layout clear of the safe area's `insets` (left, top, right, bottom pixels),
     /// with Extra Settings' Safe Area on.
     pub(super) fn new_in(size: [f32; 2], gui_scale: f32, insets: [f32; 4]) -> Self {
+        Self::new_styled(size, gui_scale, insets, Style::default())
+    }
+
+    /// The default layout of a `style`, clear of the safe area's `insets`.
+    pub(super) fn new_styled(size: [f32; 2], gui_scale: f32, insets: [f32; 4], style: Style) -> Self {
         let [w, h] = size;
         let [inset_left, inset_top, inset_right, inset_bottom] = insets;
         let short = w.min(h);
@@ -416,7 +481,7 @@ impl Layout {
                 .find(|a| a.key == key)
                 .map_or("", |a| a.id),
         };
-        let keys = vec![
+        let ferrite = vec![
             key(col(0.0), row(0.0), u, Key::Pad(Button::South), "Jump"),
             key(col(1.0), row(0.0), u, Key::Pad(Button::RightStick), "Sneak"),
             key(col(0.0), row(1.0), u, Key::Trigger(0), "Use"),
@@ -441,6 +506,46 @@ impl Layout {
             ),
         ];
         let esc_y = u * 0.12 + inset_top;
+        // The hotbar: 182 by 22 GUI pixels, centred at the GUI's bottom.
+        let hotbar = [
+            gui_centre - hotbar_half,
+            h - inset_bottom - 22.0 * gui_scale,
+            hotbar_half * 2.0,
+            22.0 * gui_scale,
+        ];
+        let (keys, escape) = if style.bedrock {
+            // Bedrock Edition's places: Jump over Sneak at the right edge, a little above the
+            // middle; Chat beside the menu button at the top centre; the inventory ("...") at
+            // the hotbar's right end, a slot's size; the stick's Sprint left of Jump and Sneak.
+            let mid = h * 0.47;
+            let right = w - side - u;
+            let (menu_w, top_h) = (u * 0.8, u * 0.5);
+            let left = gui_centre - (top_h + gap + menu_w) / 2.0;
+            let mut keys = vec![
+                key(right, mid - gap / 2.0 - u, u, Key::Pad(Button::South), "Jump"),
+                key(right, mid + gap / 2.0, u, Key::Sneak, "Sneak"),
+                key(left, esc_y, top_h, Key::Pad(Button::DPadRight), "Chat"),
+                key(
+                    hotbar[0] + hotbar[2] + gui_scale,
+                    hotbar[1],
+                    hotbar[3],
+                    Key::Pad(Button::North),
+                    "...",
+                ),
+            ];
+            if !style.dpad {
+                keys.push(key(
+                    right - gap - small,
+                    mid - small / 2.0,
+                    small,
+                    Key::Pad(Button::LeftStick),
+                    "Sprint",
+                ));
+            }
+            (keys, [left + top_h + gap, esc_y, menu_w, top_h])
+        } else {
+            (ferrite, [w / 2.0 - u * 0.4, esc_y, u * 0.8, u * 0.5])
+        };
         let (cw, ch) = (u * 0.95, u * 0.5);
         let chat_keys = [(ChatKey::Tab, "Tab"), (ChatKey::Paste, "Paste"), (ChatKey::Enter, "Enter")]
             .iter()
@@ -456,9 +561,11 @@ impl Layout {
             stick_radius: u * 0.8,
             slop: u * 0.14,
             line: u * 0.35,
-            escape: [w / 2.0 - u * 0.4, esc_y, u * 0.8, u * 0.5],
+            escape,
             opacity: 1.0,
             chat_keys,
+            bedrock: style.bedrock,
+            hotbar,
         }
     }
     /// The layout with the player's own (Edit HUD) in place of the defaults.
@@ -466,9 +573,10 @@ impl Layout {
         size: [f32; 2],
         gui_scale: f32,
         insets: [f32; 4],
+        style: Style,
         custom: Option<&HudLayout>,
     ) -> Self {
-        let mut layout = Self::new_in(size, gui_scale, insets);
+        let mut layout = Self::new_styled(size, gui_scale, insets, style);
         if let Some(custom) = custom {
             layout.stick_zone = custom.stick_rect(size);
             layout.escape = custom.esc_rect(size);
@@ -522,6 +630,15 @@ impl Layout {
         self.keys.iter().position(|k| inside(k.rect, at))
     }
 
+    /// Controls: Bedrock: the hotbar slot under `at`.
+    fn hotbar_slot(&self, at: [f32; 2]) -> Option<usize> {
+        if !self.bedrock || !inside(self.hotbar, at) {
+            return None;
+        }
+        let [x, _, w, _] = self.hotbar;
+        Some((((at[0] - x) / (w / 9.0)).floor().max(0.0) as usize).min(8))
+    }
+
     /// The D-pad (Extra Settings' Movement): its centre and its cells' side. It sits in the move
     /// stick's area's lower left corner (Edit HUD moves it with the area), or in the area's
     /// middle where the area is too small for it.
@@ -546,7 +663,7 @@ impl Layout {
 }
 
 /// A D-pad cell's direction on the move stick (up is forward): forward, back, left, right and
-/// the two forward diagonals; nothing for the centre and the bottom corners.
+/// Bedrock's four diagonals (which show beside the arrow held); nothing for the centre.
 fn dpad_direction((col, row): (i8, i8)) -> [f32; 2] {
     const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
     match (col, row) {
@@ -556,8 +673,38 @@ fn dpad_direction((col, row): (i8, i8)) -> [f32; 2] {
         (1, 0) => [1.0, 0.0],
         (-1, -1) => [-D, D],
         (1, -1) => [D, D],
+        (-1, 1) => [-D, -D],
+        (1, 1) => [D, -D],
         _ => [0.0, 0.0],
     }
+}
+
+/// Whether a D-pad cell is one of the four arrows, where a finger starts it (the diagonals
+/// show only while an arrow beside them is held, as on Bedrock).
+fn dpad_arrow((col, row): (i8, i8)) -> bool {
+    (col == 0) != (row == 0)
+}
+
+/// Controls: Bedrock: the unit ray from the camera through window point `at` of a `size`
+/// window, for a view turned `yaw` and `pitch` degrees with a vertical field of view of `fov`
+/// degrees (`GameRenderer.getProjectionMatrix`'s).
+fn screen_ray([px, py]: [f64; 2], [w, h]: [f64; 2], yaw: f64, pitch: f64, fov: f64) -> [f64; 3] {
+    let f = super::view_vector(yaw as f32, pitch as f32);
+    // Facing south (+z), the right hand points west (-x).
+    let y = yaw.to_radians();
+    let r = [-y.cos(), 0.0, -y.sin()];
+    let u = [
+        r[1] * f[2] - r[2] * f[1],
+        r[2] * f[0] - r[0] * f[2],
+        r[0] * f[1] - r[1] * f[0],
+    ];
+    let tan_y = (fov.to_radians() / 2.0).tan();
+    let tan_x = tan_y * w / h.max(1.0);
+    let nx = px / w.max(1.0) * 2.0 - 1.0;
+    let ny = 1.0 - py / h.max(1.0) * 2.0;
+    let d: [f64; 3] = std::array::from_fn(|i| f[i] + r[i] * nx * tan_x + u[i] * ny * tan_y);
+    let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-9);
+    d.map(|v| v / length)
 }
 
 /// Gyro Aim: a turn of the phone (`rate`, radians a second about its own x, y and z axes, for
@@ -597,6 +744,12 @@ pub(super) enum Out {
     Escape,
     /// Keyboard keys go down (in order) or up (in reverse).
     Keys(&'static [&'static str], bool),
+    /// Controls: Bedrock: a tap on the world here (window pixels): the game hits or uses.
+    WorldTap([f64; 2]),
+    /// Controls: Bedrock: a finger held still on the world here: the game holds an action.
+    WorldHold([f64; 2]),
+    /// Controls: Bedrock: that finger let go.
+    WorldRelease,
 }
 
 impl Out {
@@ -622,7 +775,12 @@ impl Out {
                 delta: MouseScrollDelta::LineDelta(0.0, lines),
                 phase: TouchPhase::Moved,
             },
-            Out::Look(..) | Out::Escape | Out::Keys(..) => return None,
+            Out::Look(..)
+            | Out::Escape
+            | Out::Keys(..)
+            | Out::WorldTap(_)
+            | Out::WorldHold(_)
+            | Out::WorldRelease => return None,
         })
     }
 }
@@ -662,7 +820,7 @@ pub(super) fn layout_for(size: [u32; 2]) -> Layout {
 
 fn custom_layout_for(size: [u32; 2], insets: [f32; 4], custom: Option<&HudLayout>) -> Layout {
     let scale = HudBatch::new(size).scale;
-    Layout::with([size[0] as f32, size[1] as f32], scale, insets, custom)
+    Layout::with([size[0] as f32, size[1] as f32], scale, insets, Style::now(), custom)
 }
 
 /// A fling slows by this factor every second (iOS's normal deceleration, 0.998 a millisecond).
@@ -692,6 +850,10 @@ enum Role {
     PointerDrag,
     /// On the D-pad: moves the way of the cell under it.
     DPad,
+    /// Controls: Bedrock, on the world: a tap, a hold (held still), or a turn of the view.
+    World,
+    /// Controls: Bedrock, on a hotbar slot: picks it; held, drops its stack.
+    Hotbar(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -711,6 +873,12 @@ struct Finger {
     travelled: bool,
     /// D-pad: forward was tapped twice, so this finger sprints while it goes forward.
     sprint: bool,
+    /// Controls: Bedrock, on the world: where it last came to rest, and since when.
+    still_at: [f64; 2],
+    still_since: Instant,
+    /// Controls: Bedrock: on the world, its hold began; on the hotbar, it dropped the stack or
+    /// slid off (either way it does nothing more).
+    holding: bool,
 }
 
 /// The fingers down and what they hold.
@@ -734,7 +902,8 @@ pub(super) struct Controls {
     awake: bool,
     /// The player's own layouts (Edit HUD), once `touch-controls.json` was read.
     hud: HudFile,
-    loaded: bool,
+    /// The style whose layouts `hud` holds (Controls: Bedrock has its own file).
+    loaded: Option<bool>,
     /// Edit HUD, while it is open.
     editor: Option<super::touch_editor::Editor>,
     /// Set by the game before a finger lands: it lands on an inventory slot with a stack carried.
@@ -762,6 +931,17 @@ pub(super) struct Controls {
     /// Gyro Aim: the gyroscope runs, and the frame it was last read.
     gyro_on: bool,
     gyro_at: Option<Instant>,
+    /// Controls: Bedrock: the world finger's point (window pixels), for aiming, and when it was
+    /// let go: its tap acts on the next tick, so the point aims a moment longer.
+    aim: Option<([f64; 2], Option<Instant>)>,
+    /// Controls: Bedrock: the trigger a world finger holds down (0 use, 1 attack), as the game
+    /// chose when its hold began.
+    pub(super) world_trigger: Option<usize>,
+    /// Controls: Bedrock's Sneak: locked on by a double tap; its last tap; whether the sneak key
+    /// is down.
+    sneak_lock: bool,
+    sneak_tapped: Option<Instant>,
+    sneak_down: bool,
 }
 
 impl Controls {
@@ -773,16 +953,21 @@ impl Controls {
 
     /// Reads `touch-controls.json` once, against the default layout for `size`.
     fn load(&mut self, size: [u32; 2]) {
-        if !self.loaded {
-            self.loaded = true;
+        let bedrock = horizon_client::ios_extras::bedrock();
+        if self.loaded != Some(bedrock) {
+            self.loaded = Some(bedrock);
             let defaults = layout_for(size).hud([size[0] as f32, size[1] as f32]);
-            self.hud = load_layouts(&defaults);
+            self.hud = load_layouts(&defaults, layout_file(bedrock));
         }
     }
 
     /// The virtual pad for this poll.
     pub(super) fn poll(&mut self) -> PadState {
-        let state = self.held.merge(&std::mem::take(&mut self.pulse));
+        let mut state = self.held.merge(&std::mem::take(&mut self.pulse));
+        // Controls: Bedrock: a finger held on the world.
+        if let Some(t) = self.world_trigger {
+            state.triggers[t] = 1.0;
+        }
         // `merge` adds sticks: the pulse carries none.
         PadState {
             left: self.held.left,
@@ -820,10 +1005,18 @@ impl Controls {
                         out.push(Out::Keys(keys, false));
                     }
                 }
+                Role::World if f.holding => out.push(Out::WorldRelease),
                 _ => {}
             }
         }
+        // A locked Sneak comes back down in the world (`sync_sneak`).
+        if self.sneak_down {
+            self.sneak_down = false;
+            out.push(Out::Keys(SNEAK_KEY, false));
+        }
         self.held = PadState::default();
+        self.world_trigger = None;
+        self.aim = None;
         self.fling = None;
     }
 
@@ -912,12 +1105,23 @@ impl Controls {
                     moved_at: now,
                     travelled: false,
                     sprint,
+                    still_at: at,
+                    still_since: now,
+                    holding: false,
                 });
-                if let Role::Key(i) = role {
-                    match layout.keys[i].key {
+                match role {
+                    Role::Key(i) => match layout.keys[i].key {
                         Key::Keys(keys) => out.push(Out::Keys(keys, true)),
+                        Key::Sneak => self.sneak_press(now),
                         key => self.press(key),
+                    },
+                    Role::World => self.aim = Some((at, None)),
+                    // Bedrock picks the slot as the finger lands.
+                    Role::Hotbar(slot) => {
+                        out.push(Out::Keys(HOTBAR_KEYS[slot], true));
+                        out.push(Out::Keys(HOTBAR_KEYS[slot], false));
                     }
+                    _ => {}
                 }
             }
             (TouchPhase::Moved, Some(i)) => self.moved(i, at, now, layout, &mut out),
@@ -926,6 +1130,7 @@ impl Controls {
             _ => {}
         }
         self.hold(layout);
+        self.sync_sneak(world, layout, &mut out);
         out
     }
 
@@ -952,27 +1157,116 @@ impl Controls {
         if let Some(i) = layout.key_at(p) {
             return Role::Key(i);
         }
-        // The D-pad takes the stick's place; the rest of its area turns the view.
+        if let Some(slot) = layout.hotbar_slot(p) {
+            return Role::Hotbar(slot);
+        }
+        // With Controls: Bedrock the world is tapped and held as well as turned.
+        let open = if layout.bedrock { Role::World } else { Role::Look };
+        // The D-pad takes the stick's place, started on an arrow; the rest of its area turns
+        // the view.
         if self.prefs.dpad {
             let free = !self.fingers.iter().any(|f| f.role == Role::DPad);
-            if free && layout.dpad_cell(p, false).is_some() {
+            if free && layout.dpad_cell(p, false).is_some_and(dpad_arrow) {
                 return Role::DPad;
             }
-            return Role::Look;
+            return open;
         }
         let stick_free = !self.fingers.iter().any(|f| f.role == Role::Stick);
         if stick_free && inside(layout.stick_zone, p) {
             return Role::Stick;
         }
-        Role::Look
+        open
     }
 
     fn press(&mut self, key: Key) {
         match key {
             Key::Pad(button) => self.pulse.set(button, true),
             Key::Trigger(i) => self.pulse.triggers[i] = 1.0,
-            Key::Keys(_) => {}
+            Key::Keys(_) | Key::Sneak => {}
         }
+    }
+
+    /// Presses trigger `t` (0 use, 1 attack) for one poll: a tap.
+    pub(super) fn pulse_trigger(&mut self, t: usize) {
+        self.pulse.triggers[t] = 1.0;
+    }
+
+    /// Controls: Bedrock: where the finger aims (window pixels): a world finger down, or one
+    /// let go within `AIM_LINGER`, for its tap's tick.
+    pub(super) fn aim_point(&self, now: Instant) -> Option<[f64; 2]> {
+        let (at, lifted) = self.aim?;
+        lifted
+            .is_none_or(|t| now.saturating_duration_since(t) <= AIM_LINGER)
+            .then_some(at)
+    }
+
+    /// Bedrock's Sneak pressed: a second tap soon after the first locks it on, or off.
+    fn sneak_press(&mut self, now: Instant) {
+        let again = self
+            .sneak_tapped
+            .take()
+            .is_some_and(|t| now.saturating_duration_since(t) <= DOUBLE_TAP);
+        if again {
+            self.sneak_lock = !self.sneak_lock;
+        } else {
+            self.sneak_tapped = Some(now);
+        }
+    }
+
+    /// Whether Bedrock's Sneak is locked on.
+    pub(super) fn sneak_locked(&self) -> bool {
+        self.sneak_lock
+    }
+
+    /// The sneak key is down while Bedrock's Sneak is held or locked, in the world.
+    fn sync_sneak(&mut self, world: bool, layout: &Layout, out: &mut Vec<Out>) {
+        let pressed = self.fingers.iter().any(|f| match f.role {
+            Role::Key(i) => layout.keys.get(i).is_some_and(|k| k.key == Key::Sneak),
+            _ => false,
+        });
+        let want = world && (pressed || self.sneak_lock);
+        if want != self.sneak_down {
+            self.sneak_down = want;
+            out.push(Out::Keys(SNEAK_KEY, want));
+        }
+    }
+
+    /// A hotbar slot held toward dropping its stack (Controls: Bedrock): the slot and how far
+    /// along the hold is, 0 to 1.
+    pub(super) fn hotbar_hold(&self, now: Instant) -> Option<(usize, f32)> {
+        self.fingers.iter().find_map(|f| match f.role {
+            Role::Hotbar(slot) if !f.holding => {
+                let t = now.saturating_duration_since(f.began).as_secs_f32();
+                Some((slot, (t / DROP_HOLD.as_secs_f32()).clamp(0.0, 1.0)))
+            }
+            _ => None,
+        })
+    }
+
+    /// Each frame in the world (Controls: Bedrock): a finger held still on the world starts
+    /// its hold, a hotbar slot held long enough drops its stack, and a locked Sneak is down.
+    pub(super) fn world_frame(&mut self, now: Instant, layout: &Layout) -> Vec<Out> {
+        let mut out = Vec::new();
+        for f in &mut self.fingers {
+            match f.role {
+                Role::World
+                    if !f.holding && now.saturating_duration_since(f.still_since) >= WORLD_HOLD =>
+                {
+                    f.holding = true;
+                    out.push(Out::WorldHold(f.last));
+                }
+                Role::Hotbar(_)
+                    if !f.holding && now.saturating_duration_since(f.began) >= DROP_HOLD =>
+                {
+                    f.holding = true;
+                    out.push(Out::Keys(DROP_STACK, true));
+                    out.push(Out::Keys(DROP_STACK, false));
+                }
+                _ => {}
+            }
+        }
+        self.sync_sneak(true, layout, &mut out);
+        out
     }
 
     fn moved(&mut self, i: usize, at: [f64; 2], now: Instant, layout: &Layout, out: &mut Vec<Out>) {
@@ -1078,6 +1372,28 @@ impl Controls {
                 }
                 out.push(Out::Wheel(ty as f32 / layout.line));
             }
+            // Controls: Bedrock: moving turns the view and is no tap; come to rest again, it
+            // holds (`world_frame`). Its point aims.
+            Role::World => {
+                self.aim = Some((at, None));
+                let [rx, ry] = [at[0] - f.still_at[0], at[1] - f.still_at[1]];
+                if rx.hypot(ry) > f64::from(layout.slop) {
+                    let [tx, ty] = if f.travelled { [dx, dy] } else { [rx, ry] };
+                    let finger = &mut self.fingers[i];
+                    finger.travelled = true;
+                    finger.still_at = at;
+                    finger.still_since = now;
+                    out.push(Out::Look(tx * LOOK_SCALE, ty * LOOK_SCALE));
+                } else if f.travelled && (dx != 0.0 || dy != 0.0) {
+                    out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
+                }
+            }
+            // Slid off the slot: no drop.
+            Role::Hotbar(_) => {
+                if (at[0] - f.start[0]).hypot(at[1] - f.start[1]) > f64::from(layout.slop) {
+                    self.fingers[i].holding = true;
+                }
+            }
             Role::Stick | Role::DPad | Role::Second | Role::Escape => {}
         }
     }
@@ -1157,6 +1473,16 @@ impl Controls {
                     self.forward_lifted = Some(now);
                 }
             }
+            // Controls: Bedrock: a hold ends; an unmoved finger let go before its hold was a
+            // tap. Its point aims a moment longer, for the tap's tick.
+            Role::World => {
+                self.aim = Some((at, Some(now)));
+                if f.holding {
+                    out.push(Out::WorldRelease);
+                } else if ended && !f.travelled {
+                    out.push(Out::WorldTap(at));
+                }
+            }
             _ => {}
         }
     }
@@ -1175,7 +1501,7 @@ impl Controls {
                 Role::Key(i) => match layout.keys.get(i).map(|k| k.key) {
                     Some(Key::Pad(button)) => held.set(button, true),
                     Some(Key::Trigger(t)) => held.triggers[t] = 1.0,
-                    Some(Key::Keys(_)) | None => {}
+                    Some(Key::Keys(_) | Key::Sneak) | None => {}
                 },
                 Role::Stick => {
                     let r = f64::from(layout.stick_radius);
@@ -1319,13 +1645,80 @@ impl Game<'_> {
                 .map(|l| (l != defaults).then_some(l))
                 .collect();
             self.touch.hud = HudFile { active, layouts };
+            let path = layout_file(horizon_client::ios_extras::bedrock());
             if self.touch.hud.layouts.iter().all(Option::is_none) && active == 0 {
-                let _ = std::fs::remove_file(LAYOUT_FILE);
+                let _ = std::fs::remove_file(path);
             } else {
-                save_layouts(&self.touch.hud);
+                save_layouts(&self.touch.hud, path);
             }
             self.touch.editor = None;
         }
+    }
+
+    /// Controls: Bedrock aims where the finger is (Bedrock's tap to interact) in worlds of the
+    /// player's own: single player, one opened to LAN, one joined from the LAN list. On other
+    /// servers it aims at the crosshair, as anti-cheat plugins expect a player to.
+    pub(super) fn touch_aims(&self) -> bool {
+        horizon_client::ios_extras::bedrock()
+            && Controls::enabled()
+            && !self.touch.hardware
+            && !self.touch.keyboard_mouse
+            && (self.integrated.is_some() || self.remote.as_ref().is_some_and(|r| r.lan))
+    }
+
+    /// The finger's ray (`touch_aims`): from the camera through where the finger is, or was a
+    /// moment ago. None with no finger: between touches nothing is aimed at, as on Bedrock.
+    pub(super) fn touch_ray(&self) -> Option<[f64; 3]> {
+        let at = self.touch.aim_point(Instant::now())?;
+        let size = self.touch_size()?;
+        let (_, yaw, pitch, fov) = self.locator_camera?;
+        Some(screen_ray(
+            at,
+            [f64::from(size[0]), f64::from(size[1])],
+            f64::from(yaw),
+            f64::from(pitch),
+            f64::from(fov),
+        ))
+    }
+
+    /// Whether the aim (the finger or the crosshair) is on a mob before any block
+    /// (`GameRenderer.pick`: a nearer block hides it).
+    fn touch_aimed_mob(&self) -> bool {
+        let (Some((_, distance)), Some((eye, _))) = (self.mob_hit(), self.aim()) else {
+            return false;
+        };
+        self.pick_unfiltered().is_none_or(|hit| {
+            let d: f64 = (0..3).map(|i| (hit.point[i] - eye[i]).powi(2)).sum();
+            distance < d.sqrt()
+        })
+    }
+
+    /// Controls: Bedrock: a tap on the world hits the mob aimed at, or else uses: places a
+    /// block, opens a door or a chest, throws, fishes.
+    fn touch_world_tap(&mut self) {
+        let trigger = if self.touch_aimed_mob() { 1 } else { 0 };
+        self.touch.pulse_trigger(trigger);
+    }
+
+    /// Controls: Bedrock: a finger held still on the world uses the mob aimed at once (trade,
+    /// ride, feed, tame); with an item used over time (food, a bow, a shield, a spyglass) uses
+    /// it while held; else breaks the block aimed at while held.
+    fn touch_world_hold(&mut self) {
+        if self.touch_aimed_mob() {
+            self.touch.pulse_trigger(0);
+            return;
+        }
+        let used_over_time = self.held().is_some_and(|stack| self.use_duration(stack) > 0);
+        let on_block = self.pick().is_some();
+        self.touch.world_trigger = Some(if used_over_time || !on_block { 0 } else { 1 });
+    }
+
+    /// How far the block being broken is, 0 to 1 (Bedrock's ring).
+    fn touch_break_progress(&self) -> Option<f32> {
+        self.remote
+            .as_ref()
+            .and_then(|r| r.break_progress())
+            .or_else(|| self.mining.as_ref().map(|m| m.progress))
     }
 
     /// Whether the chat screen is open (its buttons show).
@@ -1481,6 +1874,16 @@ impl Game<'_> {
             self.touch_outs(event_loop, id, vec![Out::Cursor(centre)], origin);
         }
         self.gyro_frame();
+        // Controls: Bedrock: fingers held still on the world or the hotbar, and a locked Sneak.
+        if self.touch_world()
+            && !self.touch.keyboard_mouse
+            && let Some(layout) = self.touch_layout()
+        {
+            let outs = self.touch.world_frame(Instant::now(), &layout);
+            if !outs.is_empty() {
+                self.touch_outs(event_loop, id, outs, [0.0, 0.0]);
+            }
+        }
         let outs = self.touch.fling_frame(Instant::now());
         if outs.is_empty() {
             return;
@@ -1575,6 +1978,17 @@ impl Game<'_> {
                         self.replay_line(&format!("key {name} {action}"), event_loop);
                     }
                 }
+                (Out::WorldTap(_), None) => {
+                    if self.pending_save.is_none() && self.touch_world() {
+                        self.touch_world_tap();
+                    }
+                }
+                (Out::WorldHold(_), None) => {
+                    if self.pending_save.is_none() && self.touch_world() {
+                        self.touch_world_hold();
+                    }
+                }
+                (Out::WorldRelease, None) => self.touch.world_trigger = None,
                 _ => {}
             }
         }
@@ -1796,15 +2210,14 @@ impl Game<'_> {
                 rgba(0, 0, 0, fade(90))
             };
             batch.fill(atlas, x, y, w, h, plate);
-            let tw = HudBatch::text_width(atlas, "Esc");
-            batch.text(
-                atlas,
-                "Esc",
-                x + (w - tw) / 2.0,
-                y + (h - 8.0) / 2.0,
-                rgba(255, 255, 255, fade(220).max(60)),
-                true,
-            );
+            let esc_ink = rgba(255, 255, 255, fade(220).max(60));
+            if layout.bedrock && self.touch_world() {
+                // Bedrock's menu button.
+                draw_glyph(batch, atlas, [x, y, w, h], Glyph::Pause, esc_ink);
+            } else {
+                let tw = HudBatch::text_width(atlas, "Esc");
+                batch.text(atlas, "Esc", x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, esc_ink, true);
+            }
         }
         if self.chat_open() {
             for &(_, label, r) in &layout.chat_keys {
@@ -1828,13 +2241,49 @@ impl Game<'_> {
         if self.ui.hide_gui {
             return;
         }
+        // Bedrock's Jump and Sneak change with what the player does.
+        let player = self.player.as_ref();
+        let flying = player.is_some_and(|p| p.flying);
+        let swimming = !flying && player.is_some_and(|p| p.fluids.was_touching_water);
+        let riding = self.riding.is_some();
         for (i, key) in layout.keys.iter().enumerate() {
             let [x, y, w, h] = key.rect.map(|v| v / s);
             batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, h + 2.0, edge);
-            let colour = if self.touch.key_held(i) { down } else { idle };
+            let locked = key.key == Key::Sneak && self.touch.sneak_locked();
+            let colour = if self.touch.key_held(i) || locked { down } else { idle };
             batch.fill(atlas, x, y, w, h, colour);
-            let tw = HudBatch::text_width(atlas, key.label);
-            batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+            let glyph = layout
+                .bedrock
+                .then(|| bedrock_glyph(key.key, flying, swimming, riding))
+                .flatten();
+            if let Some(glyph) = glyph {
+                draw_glyph(batch, atlas, [x, y, w, h], glyph, ink);
+            } else {
+                let tw = HudBatch::text_width(atlas, key.label);
+                batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
+            }
+        }
+        if layout.bedrock {
+            let now = Instant::now();
+            // A hotbar slot held toward dropping its stack fills from the bottom.
+            if let Some((slot, t)) = self.touch.hotbar_hold(now).filter(|(_, t)| *t > 0.2) {
+                let [hx, hy, hw, hh] = layout.hotbar.map(|v| v / s);
+                let sw = hw / 9.0;
+                let fill = (hh - 2.0) * t;
+                let x = hx + sw * slot as f32 + 1.0;
+                batch.fill(atlas, x, hy + hh - 1.0 - fill, sw - 2.0, fill, rgba(255, 255, 255, 80));
+            }
+            // Bedrock's ring of 24 marks around the finger (or the crosshair) while a block
+            // breaks.
+            if self.touch.world_trigger == Some(1)
+                && let Some(progress) = self.touch_break_progress()
+            {
+                let centre = match self.touch.aim_point(now).filter(|_| self.touch_aims()) {
+                    Some([px, py]) => [px as f32 / s, py as f32 / s],
+                    None => [size[0] as f32 / s / 2.0, size[1] as f32 / s / 2.0],
+                };
+                draw_break_ring(batch, atlas, centre, progress, [edge, ink]);
+            }
         }
         if horizon_client::ios_extras::dpad() {
             let held = self.touch.dpad_held(&layout);
@@ -1871,9 +2320,9 @@ fn touch_prefs() -> TouchPrefs {
     }
 }
 
-/// The D-pad: forward, back, left and right; the forward diagonals while forward is held, as
-/// Bedrock shows them. `held` is the cell a finger is on; `[idle, down, edge, ink]` the colours
-/// the buttons use.
+/// The D-pad: forward, back, left and right, and the diagonals beside the arrow held, as
+/// Bedrock shows them (on a diagonal, those sharing an arrow with it). `held` is the cell a
+/// finger is on; `[idle, down, edge, ink]` the colours the buttons use.
 fn draw_dpad(
     batch: &mut HudBatch,
     atlas: &horizon_client::hud::HudAtlas,
@@ -1883,12 +2332,16 @@ fn draw_dpad(
 ) {
     let s = batch.scale;
     let ([cx, cy], cell) = layout.dpad();
-    let forward = held.is_some_and(|c| c.1 == -1);
-    let cells: &[(i8, i8)] = if forward {
-        &[(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1)]
-    } else {
-        &[(0, -1), (0, 1), (-1, 0), (1, 0)]
-    };
+    let mut cells: Vec<(i8, i8)> = vec![(0, -1), (0, 1), (-1, 0), (1, 0)];
+    if let Some((hc, hr)) = held.filter(|&c| c != (0, 0)) {
+        for d in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            let beside = (hc != 0 && d.0 == hc) || (hr != 0 && d.1 == hr);
+            if beside {
+                cells.push(d);
+            }
+        }
+    }
+    let cells = &cells;
     let side = cell / s;
     for &(col, row) in cells {
         let x = (cx + (f32::from(col) - 0.5) * cell) / s;
@@ -1905,10 +2358,11 @@ fn draw_dpad(
             (0, 1) => 1,
             (-1, 0) => 2,
             (1, 0) => 3,
+            (_, 1) => 1,
             _ => 0,
         };
-        // The diagonals' arrowheads point forward, off centre toward their side.
-        let mx = mx + f32::from(col) * f32::from(u8::from(row == -1)) * w * 0.12;
+        // The diagonals' arrowheads point forward or back, off centre toward their side.
+        let mx = mx + f32::from(col) * f32::from(u8::from(row != 0)) * w * 0.12;
         for r in 0..rows {
             let t = (r + 1) as f32 / rows as f32;
             let span = (half * 2.0 * t).max(1.0);
@@ -1920,6 +2374,163 @@ fn draw_dpad(
                 _ => batch.fill(atlas, mx - step - 1.0, my - span / 2.0, 1.0, span, ink),
             }
         }
+    }
+}
+
+/// A picture on a Bedrock button (Controls: Bedrock), drawn with fills.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Glyph {
+    Up,
+    Down,
+    /// Fly up and fly down: two arrowheads.
+    UpUp,
+    DownDown,
+    /// Swim up and swim down: an arrowhead over or under a wave.
+    UpWave,
+    DownWave,
+    /// Get off what the player rides.
+    Dismount,
+    /// Two arrowheads pointing right.
+    Sprint,
+    /// A speech bubble.
+    Chat,
+    /// Two bars.
+    Pause,
+    /// Three dots: the inventory.
+    Dots,
+}
+
+/// Controls: Bedrock: the picture on a button, for what the player does (Jump becomes swim up
+/// and fly up; Sneak swim down, fly down and dismount). None: the button shows its label.
+fn bedrock_glyph(key: Key, flying: bool, swimming: bool, riding: bool) -> Option<Glyph> {
+    Some(match key {
+        Key::Pad(Button::South) if flying => Glyph::UpUp,
+        Key::Pad(Button::South) if swimming => Glyph::UpWave,
+        Key::Pad(Button::South) => Glyph::Up,
+        Key::Sneak | Key::Pad(Button::RightStick) if riding => Glyph::Dismount,
+        Key::Sneak | Key::Pad(Button::RightStick) if flying => Glyph::DownDown,
+        Key::Sneak | Key::Pad(Button::RightStick) if swimming => Glyph::DownWave,
+        Key::Sneak | Key::Pad(Button::RightStick) => Glyph::Down,
+        Key::Pad(Button::LeftStick) => Glyph::Sprint,
+        Key::Pad(Button::DPadRight) => Glyph::Chat,
+        Key::Pad(Button::North) => Glyph::Dots,
+        _ => return None,
+    })
+}
+
+/// An arrowhead `half` GUI pixels from its tip to either corner, its tip at `(cx, tip)`,
+/// pointing up or down.
+fn arrowhead(
+    batch: &mut HudBatch,
+    atlas: &horizon_client::hud::HudAtlas,
+    cx: f32,
+    tip: f32,
+    half: f32,
+    up: bool,
+    ink: u32,
+) {
+    let rows = half.round().max(2.0) as i32;
+    for r in 0..rows {
+        let span = (half * 2.0 * (r + 1) as f32 / rows as f32).max(1.0);
+        let y = if up { tip + r as f32 } else { tip - r as f32 - 1.0 };
+        batch.fill(atlas, cx - span / 2.0, y, span, 1.0, ink);
+    }
+}
+
+/// A wave across `(cx, y)`, `width` GUI pixels wide.
+fn wave(batch: &mut HudBatch, atlas: &horizon_client::hud::HudAtlas, cx: f32, y: f32, width: f32, ink: u32) {
+    let step = (width / 6.0).max(1.0);
+    for i in 0..6 {
+        let dy = if i % 2 == 0 { 0.0 } else { 1.0 };
+        batch.fill(atlas, cx - width / 2.0 + step * i as f32, y + dy, step, 1.0, ink);
+    }
+}
+
+/// `glyph` in the middle of button `[x, y, w, h]` (GUI pixels).
+fn draw_glyph(
+    batch: &mut HudBatch,
+    atlas: &horizon_client::hud::HudAtlas,
+    [x, y, w, h]: [f32; 4],
+    glyph: Glyph,
+    ink: u32,
+) {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let side = w.min(h);
+    let half = (side * 0.2).max(2.0);
+    match glyph {
+        Glyph::Up => arrowhead(batch, atlas, cx, cy - half / 2.0, half, true, ink),
+        Glyph::Down => arrowhead(batch, atlas, cx, cy + half / 2.0, half, false, ink),
+        Glyph::UpUp => {
+            arrowhead(batch, atlas, cx, cy - half, half, true, ink);
+            arrowhead(batch, atlas, cx, cy + 1.0, half, true, ink);
+        }
+        Glyph::DownDown => {
+            arrowhead(batch, atlas, cx, cy + half, half, false, ink);
+            arrowhead(batch, atlas, cx, cy - 1.0, half, false, ink);
+        }
+        Glyph::UpWave => {
+            arrowhead(batch, atlas, cx, cy - half, half, true, ink);
+            wave(batch, atlas, cx, cy + half * 0.6, half * 2.4, ink);
+        }
+        Glyph::DownWave => {
+            wave(batch, atlas, cx, cy - half * 0.9, half * 2.4, ink);
+            arrowhead(batch, atlas, cx, cy + half, half, false, ink);
+        }
+        Glyph::Dismount => {
+            arrowhead(batch, atlas, cx, cy + half * 0.4, half, false, ink);
+            batch.fill(atlas, cx - half, cy + half * 0.8, half * 2.0, 1.0, ink);
+        }
+        Glyph::Sprint => {
+            let rows = half.round().max(2.0) as i32;
+            for offset in [-half * 0.6, half * 0.6] {
+                let tip = cx + offset + half * 0.5;
+                for r in 0..rows {
+                    let span = (half * 2.0 * (r + 1) as f32 / rows as f32).max(1.0);
+                    batch.fill(atlas, tip - r as f32 - 1.0, cy - span / 2.0, 1.0, span, ink);
+                }
+            }
+        }
+        Glyph::Chat => {
+            let (bw, bh) = (half * 2.6, half * 1.7);
+            let (bx, by) = (cx - bw / 2.0, cy - bh / 2.0 - 1.0);
+            batch.fill(atlas, bx, by, bw, 1.0, ink);
+            batch.fill(atlas, bx, by + bh - 1.0, bw, 1.0, ink);
+            batch.fill(atlas, bx, by, 1.0, bh, ink);
+            batch.fill(atlas, bx + bw - 1.0, by, 1.0, bh, ink);
+            // Its tail, down and to the left.
+            batch.fill(atlas, bx + bw * 0.25, by + bh, 2.0, 1.0, ink);
+            batch.fill(atlas, bx + bw * 0.25, by + bh + 1.0, 1.0, 1.0, ink);
+        }
+        Glyph::Pause => {
+            let (bw, bh) = ((half * 0.5).max(1.0), half * 1.8);
+            batch.fill(atlas, cx - bw * 1.6, cy - bh / 2.0, bw, bh, ink);
+            batch.fill(atlas, cx + bw * 0.6, cy - bh / 2.0, bw, bh, ink);
+        }
+        Glyph::Dots => {
+            let d = (side * 0.1).max(1.0).round();
+            for i in -1..=1 {
+                batch.fill(atlas, cx + i as f32 * d * 2.0 - d / 2.0, cy - d / 2.0, d, d, ink);
+            }
+        }
+    }
+}
+
+/// Bedrock's ring while a block breaks: 24 marks around `centre` (GUI pixels), lit clockwise
+/// from the top as far as `progress` (0 to 1).
+fn draw_break_ring(
+    batch: &mut HudBatch,
+    atlas: &horizon_client::hud::HudAtlas,
+    [cx, cy]: [f32; 2],
+    progress: f32,
+    [dim, lit]: [u32; 2],
+) {
+    const MARKS: usize = 24;
+    const RADIUS: f32 = 14.0;
+    let on = (progress.clamp(0.0, 1.0) * MARKS as f32).ceil() as usize;
+    for i in 0..MARKS {
+        let a = i as f32 / MARKS as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let (x, y) = (cx + RADIUS * a.cos(), cy + RADIUS * a.sin());
+        batch.fill(atlas, x - 1.0, y - 1.0, 2.0, 2.0, if i < on { lit } else { dim });
     }
 }
 
@@ -2500,6 +3111,224 @@ mod tests {
         c.touch(4, TouchPhase::Started, at(0.0, -1.0), ms(900), true, &l);
         assert!(!c.poll().held(Button::LeftStick));
         assert_eq!(c.dpad_held(&l), Some((0, -1)));
+    }
+
+    fn bedrock(dpad: bool) -> Layout {
+        Layout::new_styled(SIZE, 4.0, [0.0; 4], Style { bedrock: true, dpad })
+    }
+
+    #[test]
+    fn bedrock_buttons_sit_where_bedrock_has_them_and_fit_any_screen() {
+        for size in [SIZE, [1334.0, 750.0], [2796.0, 1290.0], [2048.0, 1536.0]] {
+            for dpad in [true, false] {
+                let l = Layout::new_styled(size, 3.0, [0.0; 4], Style { bedrock: true, dpad });
+                for (i, a) in l.keys.iter().enumerate() {
+                    let [x, y, w, h] = a.rect;
+                    assert!(x >= 0.0 && y >= 0.0 && x + w <= size[0] && y + h <= size[1], "{a:?}");
+                    for b in &l.keys[i + 1..] {
+                        let [bx, by, bw, bh] = b.rect;
+                        let apart = x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y;
+                        assert!(apart, "{a:?} overlaps {b:?} at {size:?}");
+                    }
+                    let [ex, ey, ew, eh] = l.escape;
+                    let clear = x + w <= ex || ex + ew <= x || y + h <= ey || ey + eh <= y;
+                    assert!(clear, "{a:?} overlaps the menu button at {size:?}");
+                    assert!(!inside(l.hotbar, [x + w / 2.0, y + h / 2.0]), "{a:?} on the hotbar");
+                    assert!(!inside(l.stick_zone, [x + w / 2.0, y + h / 2.0]), "{a:?} in the stick's area");
+                }
+                // No Hit or Use: the world is tapped and held. Sprint comes with the stick only.
+                assert!(!l.keys.iter().any(|k| matches!(k.key, Key::Trigger(_))));
+                assert_eq!(l.keys.iter().any(|k| k.id == "sprint"), !dpad);
+                // Jump over Sneak at the right edge; Chat and the menu at the top centre; the
+                // inventory at the hotbar's right end.
+                let find = |id: &str| l.keys.iter().find(|k| k.id == id).unwrap().rect;
+                let (jump, sneak) = (find("jump"), find("sneak_bedrock"));
+                assert!(jump[1] + jump[3] <= sneak[1] && jump[0] == sneak[0]);
+                assert!(jump[0] > size[0] * 0.75);
+                let chat = find("chat");
+                assert!(chat[1] < size[1] * 0.15 && l.escape[1] < size[1] * 0.15);
+                assert!(chat[0] < size[0] / 2.0 && l.escape[0] + l.escape[2] > size[0] / 2.0);
+                let inventory = find("inventory");
+                assert!((inventory[0] - (l.hotbar[0] + l.hotbar[2])).abs() <= 4.0);
+                assert_eq!(inventory[1], l.hotbar[1]);
+            }
+        }
+        // Clear of a phone's safe area.
+        let insets = [177.0, 0.0, 177.0, 63.0];
+        let l = Layout::new_styled(SIZE, 4.0, insets, Style { bedrock: true, dpad: false });
+        let inside_safe = |[x, y, w, h]: [f32; 4]| {
+            x >= insets[0] && y >= insets[1] && x + w <= SIZE[0] - insets[2] && y + h <= SIZE[1] - insets[3]
+        };
+        for k in &l.keys {
+            assert!(inside_safe(k.rect), "{k:?}");
+        }
+        assert!(inside_safe(l.escape) && inside_safe(l.hotbar));
+    }
+
+    #[test]
+    fn the_dpad_goes_eight_ways_as_bedrocks_does_and_starts_on_an_arrow() {
+        let (l, t0) = (bedrock(true), Instant::now());
+        let mut c = Controls::default();
+        c.prefs.dpad = true;
+        let ([cx, cy], cell) = l.dpad();
+        let at = |col: f32, row: f32| [f64::from(cx + col * cell), f64::from(cy + row * cell)];
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        // Back, then slid to the back left and the back right: the back diagonals go too.
+        c.touch(1, TouchPhase::Started, at(0.0, 1.0), t0, true, &l);
+        assert_eq!(c.poll().left, [0.0, -1.0]);
+        c.touch(1, TouchPhase::Moved, at(-1.0, 1.0), t0, true, &l);
+        assert_eq!(c.poll().left, [-d, -d]);
+        assert_eq!(c.dpad_held(&l), Some((-1, 1)));
+        c.touch(1, TouchPhase::Moved, at(1.0, 1.0), t0, true, &l);
+        assert_eq!(c.poll().left, [d, -d]);
+        c.touch(1, TouchPhase::Ended, at(1.0, 1.0), t0, true, &l);
+        // A finger landing on a hidden diagonal or the centre isn't on the D-pad.
+        for (col, row) in [(-1.0, -1.0), (1.0, 1.0), (0.0, 0.0)] {
+            c.touch(2, TouchPhase::Started, at(col, row), t0, true, &l);
+            assert_eq!(c.poll().left, [0.0, 0.0], "{col} {row}");
+            assert_eq!(c.dpad_held(&l), None);
+            c.touch(2, TouchPhase::Ended, at(col, row), t0, true, &l);
+        }
+    }
+
+    #[test]
+    fn bedrock_taps_holds_and_turns_on_the_world() {
+        let (l, t0) = (bedrock(true), Instant::now());
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut c = Controls::default();
+        c.prefs.dpad = true;
+        let open = [1500.0, 300.0];
+        // A quick tap: a tap, aimed where it landed a moment longer (for its tick).
+        c.touch(1, TouchPhase::Started, open, ms(0), true, &l);
+        assert_eq!(c.aim_point(ms(10)), Some(open));
+        assert!(c.world_frame(ms(100), &l).is_empty());
+        let out = c.touch(1, TouchPhase::Ended, open, ms(150), true, &l);
+        assert_eq!(out, [Out::WorldTap(open)]);
+        assert_eq!(c.aim_point(ms(200)), Some(open));
+        assert_eq!(c.aim_point(ms(151) + AIM_LINGER), None);
+        // Held still: a hold, once, then its end.
+        c.touch(2, TouchPhase::Started, open, ms(1000), true, &l);
+        assert!(c.world_frame(ms(999) + WORLD_HOLD, &l).is_empty());
+        assert_eq!(c.world_frame(ms(1000) + WORLD_HOLD, &l), [Out::WorldHold(open)]);
+        assert!(c.world_frame(ms(2000), &l).is_empty(), "once");
+        // The game chose to break: the attack trigger stays down.
+        c.world_trigger = Some(1);
+        assert_eq!(c.poll().triggers[1], 1.0);
+        assert_eq!(c.poll().triggers[1], 1.0);
+        let out = c.touch(2, TouchPhase::Ended, open, ms(2100), true, &l);
+        assert_eq!(out, [Out::WorldRelease]);
+        // A drag turns the view and is no tap; at rest again, it holds where it rests.
+        c.touch(3, TouchPhase::Started, open, ms(3000), true, &l);
+        let far = [open[0] + 100.0, open[1]];
+        let out = c.touch(3, TouchPhase::Moved, far, ms(3050), true, &l);
+        assert_eq!(out, [Out::Look(100.0 * LOOK_SCALE, 0.0)]);
+        assert!(c.world_frame(ms(3049) + WORLD_HOLD, &l).is_empty());
+        assert_eq!(c.world_frame(ms(3050) + WORLD_HOLD, &l), [Out::WorldHold(far)]);
+        assert_eq!(c.touch(3, TouchPhase::Ended, far, ms(4000), true, &l), [Out::WorldRelease]);
+        c.touch(4, TouchPhase::Started, open, ms(5000), true, &l);
+        c.touch(4, TouchPhase::Moved, far, ms(5050), true, &l);
+        let out = c.touch(4, TouchPhase::Ended, far, ms(5100), true, &l);
+        assert!(out.is_empty(), "{out:?}");
+        // Ferrite's layout only turns the view there.
+        let ferrite = layout();
+        let mut c = Controls::default();
+        c.touch(5, TouchPhase::Started, open, ms(6000), true, &ferrite);
+        assert!(c.world_frame(ms(7000), &ferrite).is_empty());
+        assert!(c.touch(5, TouchPhase::Ended, open, ms(7100), true, &ferrite).is_empty());
+        assert_eq!(c.aim_point(ms(7100)), None);
+    }
+
+    #[test]
+    fn bedrock_hotbar_slots_are_tapped_and_held_to_drop() {
+        let (l, t0) = (bedrock(true), Instant::now());
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut c = Controls::default();
+        let [hx, hy, hw, hh] = l.hotbar;
+        let slot = |i: usize| [f64::from(hx + hw / 9.0 * (i as f32 + 0.5)), f64::from(hy + hh / 2.0)];
+        let out = c.touch(1, TouchPhase::Started, slot(2), ms(0), true, &l);
+        assert_eq!(out, [Out::Keys(&["3"], true), Out::Keys(&["3"], false)]);
+        assert!(c.world_frame(ms(500), &l).is_empty());
+        assert_eq!(c.hotbar_hold(ms(500)), Some((2, 0.5)));
+        let dropped = c.world_frame(ms(1000), &l);
+        assert_eq!(dropped, [Out::Keys(DROP_STACK, true), Out::Keys(DROP_STACK, false)]);
+        assert!(c.world_frame(ms(3000), &l).is_empty(), "once");
+        assert_eq!(c.hotbar_hold(ms(3000)), None);
+        assert!(c.touch(1, TouchPhase::Ended, slot(2), ms(3100), true, &l).is_empty());
+        // The last slot; slid off it, no drop.
+        let out = c.touch(2, TouchPhase::Started, slot(8), ms(4000), true, &l);
+        assert_eq!(out[0], Out::Keys(&["9"], true));
+        c.touch(2, TouchPhase::Moved, [slot(8)[0], slot(8)[1] - 200.0], ms(4100), true, &l);
+        assert!(c.world_frame(ms(6000), &l).is_empty());
+        // Ferrite's layout leaves the hotbar to the fingers that look.
+        assert_eq!(layout().hotbar_slot([hx + 10.0, hy + 10.0]), None);
+    }
+
+    #[test]
+    fn bedrock_sneak_holds_and_a_double_tap_locks_it() {
+        let (l, t0) = (bedrock(true), Instant::now());
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut c = Controls::default();
+        let sneak = {
+            let k = l.keys.iter().find(|k| k.key == Key::Sneak).unwrap();
+            [f64::from(k.rect[0] + k.rect[2] / 2.0), f64::from(k.rect[1] + k.rect[3] / 2.0)]
+        };
+        let (down, up) = (Out::Keys(SNEAK_KEY, true), Out::Keys(SNEAK_KEY, false));
+        // Held: down while held.
+        assert_eq!(c.touch(1, TouchPhase::Started, sneak, ms(0), true, &l), [down]);
+        assert_eq!(c.touch(1, TouchPhase::Ended, sneak, ms(500), true, &l), [up]);
+        // Two quick taps: still down after the finger lets go.
+        c.touch(2, TouchPhase::Started, sneak, ms(2000), true, &l);
+        c.touch(2, TouchPhase::Ended, sneak, ms(2080), true, &l);
+        assert_eq!(c.touch(3, TouchPhase::Started, sneak, ms(2200), true, &l), [down]);
+        assert!(c.touch(3, TouchPhase::Ended, sneak, ms(2280), true, &l).is_empty());
+        assert!(c.sneak_locked());
+        // A screen lets go of it; back in the world it is down again.
+        let out = c.touch(4, TouchPhase::Started, [100.0, 100.0], ms(3000), false, &l);
+        assert!(out.contains(&up), "{out:?}");
+        c.touch(4, TouchPhase::Ended, [100.0, 100.0], ms(3050), false, &l);
+        assert_eq!(c.world_frame(ms(4000), &l), [down]);
+        // Two quick taps again: let go.
+        c.touch(5, TouchPhase::Started, sneak, ms(5000), true, &l);
+        c.touch(5, TouchPhase::Ended, sneak, ms(5080), true, &l);
+        c.touch(6, TouchPhase::Started, sneak, ms(5200), true, &l);
+        assert_eq!(c.touch(6, TouchPhase::Ended, sneak, ms(5280), true, &l), [up]);
+        assert!(!c.sneak_locked());
+    }
+
+    #[test]
+    fn a_finger_aims_along_its_ray_through_the_view() {
+        let size = [2000.0, 1000.0];
+        // The middle of the screen is the view's own direction.
+        let centre = screen_ray([1000.0, 500.0], size, 30.0, 20.0, 70.0);
+        let view = super::super::view_vector(30.0, 20.0);
+        for i in 0..3 {
+            assert!((centre[i] - view[i]).abs() < 1e-9, "{centre:?} {view:?}");
+        }
+        // Facing south, a finger right of the middle aims west (-x); one above it, up.
+        let right = screen_ray([1500.0, 500.0], size, 0.0, 0.0, 70.0);
+        assert!(right[0] < 0.0 && right[2] > 0.0, "{right:?}");
+        let up = screen_ray([1000.0, 100.0], size, 0.0, 0.0, 70.0);
+        assert!(up[1] > 0.0, "{up:?}");
+        // At the top edge, half the field of view up.
+        let top = screen_ray([1000.0, 0.0], size, 0.0, 0.0, 70.0);
+        assert!((top[1].asin().to_degrees() - 35.0).abs() < 1e-6, "{top:?}");
+        let length: f64 = right.iter().map(|v| v * v).sum::<f64>().sqrt();
+        assert!((length - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bedrock_buttons_show_what_they_do_now() {
+        let jump = Key::Pad(Button::South);
+        assert_eq!(bedrock_glyph(jump, false, false, false), Some(Glyph::Up));
+        assert_eq!(bedrock_glyph(jump, false, true, false), Some(Glyph::UpWave));
+        assert_eq!(bedrock_glyph(jump, true, false, false), Some(Glyph::UpUp));
+        assert_eq!(bedrock_glyph(Key::Sneak, false, false, false), Some(Glyph::Down));
+        assert_eq!(bedrock_glyph(Key::Sneak, false, true, false), Some(Glyph::DownWave));
+        assert_eq!(bedrock_glyph(Key::Sneak, true, false, false), Some(Glyph::DownDown));
+        assert_eq!(bedrock_glyph(Key::Sneak, false, false, true), Some(Glyph::Dismount));
+        assert_eq!(bedrock_glyph(Key::Pad(Button::North), false, false, false), Some(Glyph::Dots));
+        // A button added in Edit HUD keeps its label.
+        assert_eq!(bedrock_glyph(Key::Keys(&["f3"]), false, false, false), None);
     }
 
     #[test]

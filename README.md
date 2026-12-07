@@ -84,11 +84,21 @@ On iPhones with ProMotion it runs at the screen's full 120 Hz.
   you stop it or the villager runs out.
 - Extra Settings (Ferrite), under Options and Edit HUD on the main menu, has the port's own
   settings: Safe Area (the HUD, menus and buttons stay clear of the Dynamic Island and the home
-  bar, while backgrounds still fill the screen), button opacity, touch look speed, Movement
-  (stick or D-pad), Auto Sprint, Button Lock, Gyro Aim, Virtual Mouse, Scroll Speed, keeping the
+  bar, while backgrounds still fill the screen), button opacity, touch look speed, Controls
+  (Ferrite or Bedrock), Movement (stick or D-pad), Auto Sprint, Button Lock, Gyro Aim, Virtual Mouse, Scroll Speed, keeping the
   screen on, Heat Guard, and Speed Trade's speed and mode.
-- Movement: D-pad swaps the floating stick for Bedrock's fixed D-pad, with the forward
-  diagonals while you hold forward. Tap forward twice to sprint.
+- Controls: Bedrock lays the buttons out as Bedrock Edition does: the D-pad or stick bottom
+  left, Jump above Sneak on the right, Chat and the menu at the top, and the inventory (...) at
+  the end of the hotbar. There are no Hit or Use buttons: tap the world to place a block, use
+  something or hit a mob, and hold your finger still on a block to break it (a ring shows how
+  far along it is) or on a mob to trade with it, ride it or feed it. Holding also eats, draws a
+  bow and raises a shield. In your own worlds (single player and LAN) a tap acts on whatever
+  is under your finger, as on Bedrock; on servers it acts on the crosshair, since anti-cheat
+  plugins kick players who break blocks they aren't facing. Tap a hotbar slot to pick it, and
+  hold it to drop the stack. Double tap Sneak to stay sneaking. Jump and Sneak turn into swim
+  and fly buttons in water and in flight. Edit HUD keeps a Bedrock layout of its own.
+- Movement: D-pad swaps the floating stick for Bedrock's fixed D-pad. The diagonals beside the
+  arrow you hold show up as on Bedrock, backward ones included. Tap forward twice to sprint.
 - Auto Sprint sprints when the stick is pushed all the way forward, without reaching past its
   edge. Button Lock keeps buttons like Jump from turning the view when your thumb slides; Hit
   and Use still do, so mining follows your thumb.

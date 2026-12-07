@@ -84,8 +84,22 @@ A small Esc button at the top centre does what Escape does, in the world and in 
 
 Extra Settings (Ferrite) change the fingers:
 
-- **Movement: D-pad** puts Bedrock's fixed D-pad in the stick's area: forward, back, left,
-  right, and the forward diagonals while forward is held. Forward tapped twice sprints.
+- **Controls: Bedrock** lays the buttons out as Bedrock Edition does (`Style`,
+  `Layout::new_styled`): Jump over Sneak at the right edge, Chat beside the menu button (Esc) at
+  the top centre, the inventory at the hotbar's right end, and with the stick, Sprint. There is
+  no Hit or Use. A finger on the world is `Role::World`: lifted before 280 ms without moving it
+  is a tap (`touch_world_tap`: attack a mob, else use), held still it is a hold
+  (`touch_world_hold`: use a mob once; an item used over time, such as food, a bow or a shield,
+  is used while held; else the block breaks while held, with Bedrock's ring of 24 marks), and
+  moved it turns the view. `touch_aims` picks where taps aim: along the finger's ray
+  (`screen_ray`, through `aim()`) in single player and LAN worlds, at the crosshair on other
+  servers, whose anti-cheat plugins flag breaking blocks the player doesn't face. The hotbar's
+  slots are buttons: a tap picks the slot, a 1 second hold drops the stack (Ctrl+Q). Sneak holds
+  the sneak key; a double tap locks it. Jump and Sneak show swim and fly icons in water and in
+  flight. Its Edit HUD layouts are kept in `touch-controls-bedrock.json`.
+- **Movement: D-pad** puts Bedrock's fixed D-pad in the stick's area: forward, back, left and
+  right, and the diagonals beside the arrow held (as on Bedrock since 1.21.30, the back ones
+  too). A finger starts it on an arrow. Forward tapped twice sprints.
 - **Auto Sprint** sprints with the stick pushed to its edge, forward (else only past the edge).
 - **Button Lock**: only Hit and Use turn the view when their finger slides; the other buttons
   hold still.

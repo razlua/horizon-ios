@@ -3417,6 +3417,11 @@ impl Game<'_> {
                 view_vector(m.head_yaw, m.head_pitch),
             ));
         }
+        // Controls: Bedrock in a world of the player's own: along the finger (Bedrock's tap to
+        // interact), and at nothing between touches (game/touch.rs).
+        if self.touch_aims() {
+            return Some((self.eye_position()?, self.touch_ray()?));
+        }
         Some((self.eye_position()?, view_vector(self.yaw, self.pitch)))
     }
     /// `Player.blockInteractionRange`: the block pick's and mining's reach.
@@ -8601,9 +8606,11 @@ impl Game<'_> {
             let strength = self.hand_strength.scale(0.0, self.main_hand_attack_speed());
             // The 3D crosshair (F3) takes the 2D one's place.
             // Hud.extractCrosshair: a spectator only sees it over something to open.
+            // Controls: Bedrock aiming at the finger has no crosshair, as on Bedrock.
             if self.camera_type.first_person()
                 && (!spectator || self.spectator_crosshair())
                 && !self.debug_crosshair()
+                && !self.touch_aims()
             {
                 let attack = (indicator == 1).then_some(strength);
                 let full = attack.is_some_and(|a| {
