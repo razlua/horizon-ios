@@ -529,6 +529,128 @@ pub fn folder(dir: &Path, format: (i64, i64)) -> Vec<Pack> {
     user.sort_by(|a, b| a.id.cmp(&b.id));
     user
 }
+/// Why something in the packs folder isn't listed as a pack ([`problems`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProblemKind {
+    /// The pack is one folder further in: `pack.mcmeta` is in this folder inside it.
+    Nested(String),
+    /// No `pack.mcmeta` at all.
+    NoMeta,
+    /// A `pack.mcmeta` that isn't JSON.
+    BadMeta,
+    /// A zip that can't be read.
+    Unreadable,
+    /// A good pack whose ending isn't `.zip` in small letters (`.ZIP`): only that is read.
+    Ending,
+    /// A Bedrock pack (`.mcpack`, or `manifest.json` in place of `pack.mcmeta`).
+    Bedrock,
+    /// Neither a zip nor a folder.
+    NotPack,
+}
+impl ProblemKind {
+    /// Its explanation's translation key (`%s`: the folder of a nested pack).
+    pub fn key(&self) -> &'static str {
+        match self {
+            ProblemKind::Nested(_) => "horizon.pack.problem.nested",
+            ProblemKind::NoMeta => "horizon.pack.problem.noMeta",
+            ProblemKind::BadMeta => "horizon.pack.problem.badMeta",
+            ProblemKind::Unreadable => "horizon.pack.problem.unreadable",
+            ProblemKind::Ending => "horizon.pack.problem.ending",
+            ProblemKind::Bedrock => "horizon.pack.problem.bedrock",
+            ProblemKind::NotPack => "horizon.pack.problem.notPack",
+        }
+    }
+}
+/// A file or folder in the packs folder that [`folder`] doesn't list, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub name: String,
+    pub kind: ProblemKind,
+}
+/// What in `dir` isn't a pack the pack screen lists, by name: everything [`folder`] passes
+/// over, so the player sees why their file doesn't show up. Hidden files (`.DS_Store`, the
+/// `._` copies macOS leaves) and downloads still landing (`.partial`) are left out.
+pub fn problems(dir: &Path) -> Vec<Problem> {
+    let mut out: Vec<Problem> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.ends_with(".partial") {
+                return None;
+            }
+            let path = e.path();
+            let kind = if path.is_dir() {
+                folder_problem(&path)
+            } else {
+                file_problem(&path, &name)
+            }?;
+            Some(Problem { name, kind })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+/// Why a folder isn't a pack, if it isn't.
+fn folder_problem(path: &Path) -> Option<ProblemKind> {
+    if let Ok(bytes) = fs::read(path.join("pack.mcmeta")) {
+        return parse_meta(&bytes).is_none().then_some(ProblemKind::BadMeta);
+    }
+    let inner = fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find(|e| e.path().join("pack.mcmeta").is_file());
+    if let Some(inner) = inner {
+        return Some(ProblemKind::Nested(
+            inner.file_name().to_string_lossy().into_owned(),
+        ));
+    }
+    if path.join("manifest.json").is_file() {
+        return Some(ProblemKind::Bedrock);
+    }
+    Some(ProblemKind::NoMeta)
+}
+/// Why a file isn't a pack, if it isn't.
+fn file_problem(path: &Path, name: &str) -> Option<ProblemKind> {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".mcpack") || lower.ends_with(".mcaddon") {
+        return Some(ProblemKind::Bedrock);
+    }
+    if !lower.ends_with(".zip") {
+        return Some(ProblemKind::NotPack);
+    }
+    let Ok(zip) = Zip::open(path) else {
+        return Some(ProblemKind::Unreadable);
+    };
+    if zip.contains("pack.mcmeta") {
+        let good = zip
+            .read("pack.mcmeta")
+            .ok()
+            .and_then(|b| parse_meta(&b))
+            .is_some();
+        return if !good {
+            Some(ProblemKind::BadMeta)
+        } else {
+            (!name.ends_with(".zip")).then_some(ProblemKind::Ending)
+        };
+    }
+    let nested = zip.names().find_map(|n| {
+        let folder = n.strip_suffix("/pack.mcmeta")?;
+        (!folder.contains('/') && folder != "__MACOSX").then(|| folder.to_owned())
+    });
+    if let Some(folder) = nested {
+        return Some(ProblemKind::Nested(folder));
+    }
+    if zip
+        .names()
+        .any(|n| n == "manifest.json" || (n.ends_with("/manifest.json") && n.matches('/').count() == 1))
+    {
+        return Some(ProblemKind::Bedrock);
+    }
+    Some(ProblemKind::NoMeta)
+}
 /// A file a pack provides: its path (folder packs) and its name inside the pack.
 type Provided = (Option<PathBuf>, String);
 /// Files a pack provides under `assets/`, keyed by their resource name; active
@@ -1861,5 +1983,63 @@ mod tests {
                 .exists()
         );
         let _ = fs::remove_dir_all(base);
+    }
+
+    fn zip_file(path: &Path, files: &[(&str, &str)]) {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, body) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// Everything `folder` passes over is listed with its reason; what it lists is not.
+    #[test]
+    fn what_is_not_listed_as_a_pack_says_why() {
+        let dir = std::env::temp_dir().join(format!("horizon-problems-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Good Folder")).unwrap();
+        fs::write(dir.join("Good Folder/pack.mcmeta"), "{}").unwrap();
+        fs::create_dir_all(dir.join("Outer/Inner")).unwrap();
+        fs::write(dir.join("Outer/Inner/pack.mcmeta"), "{}").unwrap();
+        fs::create_dir_all(dir.join("Empty")).unwrap();
+        zip_file(&dir.join("good.zip"), &[("pack.mcmeta", "{}")]);
+        zip_file(&dir.join("Loud.ZIP"), &[("pack.mcmeta", "{}")]);
+        zip_file(&dir.join("deep.zip"), &[("Pack/pack.mcmeta", "{}")]);
+        zip_file(&dir.join("broken meta.zip"), &[("pack.mcmeta", "not json")]);
+        zip_file(&dir.join("bedrock.zip"), &[("manifest.json", "{}")]);
+        zip_file(&dir.join("empty.zip"), &[("readme.txt", "hi")]);
+        fs::write(dir.join("torn.zip"), b"PK\x03\x04 no directory").unwrap();
+        fs::write(dir.join("Pack.mcpack"), b"x").unwrap();
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        fs::write(dir.join(".DS_Store"), b"x").unwrap();
+        fs::write(dir.join("landing.partial"), b"x").unwrap();
+        let found: Vec<(String, ProblemKind)> = problems(&dir)
+            .into_iter()
+            .map(|p| (p.name, p.kind))
+            .collect();
+        let named = |n: &str, k: ProblemKind| (n.to_owned(), k);
+        assert_eq!(
+            found,
+            [
+                named("Empty", ProblemKind::NoMeta),
+                named("Loud.ZIP", ProblemKind::Ending),
+                named("Outer", ProblemKind::Nested("Inner".into())),
+                named("Pack.mcpack", ProblemKind::Bedrock),
+                named("bedrock.zip", ProblemKind::Bedrock),
+                named("broken meta.zip", ProblemKind::BadMeta),
+                named("deep.zip", ProblemKind::Nested("Pack".into())),
+                named("empty.zip", ProblemKind::NoMeta),
+                named("notes.txt", ProblemKind::NotPack),
+                named("torn.zip", ProblemKind::Unreadable),
+            ]
+        );
+        // And the two good ones are exactly what the pack list has.
+        let listed: Vec<String> = folder(&dir, RESOURCE_FORMAT).into_iter().map(|p| p.id).collect();
+        assert_eq!(listed, ["file/Good Folder", "file/good.zip"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

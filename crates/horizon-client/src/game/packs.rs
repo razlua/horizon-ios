@@ -7,7 +7,8 @@ use horizon_client::{
     assets::Assets,
     gfx::PreparedTextures,
     hud::HudAtlas,
-    lang, pack_browser,
+    lang, options_ui::OptionsUi,
+    pack_browser, pack_import,
     pack_screen::{self, Compat, PackInfo, Source as PackSource},
     packs::{self, Pack, Position},
     streaming::WorkerContext,
@@ -70,6 +71,102 @@ pub fn open_uri(uri: &str) {
     }
     #[cfg(not(any(windows, target_os = "ios")))]
     open_folder(Path::new(uri));
+}
+/// Whether the phone has a file picker for the pack screen's Import (iOS, with the launcher's
+/// Swift in the app).
+pub(super) fn can_pick_files() -> bool {
+    #[cfg(target_os = "ios")]
+    return horizon_threads::ios_launcher::can_pick_packs();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+/// The pack screen's Choose a file: the system's file picker where there is one, else the
+/// packs folder.
+pub(super) fn pick_pack_files() {
+    #[cfg(target_os = "ios")]
+    if horizon_threads::ios_launcher::pick_packs() {
+        return;
+    }
+    let dir = packs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    open_folder(&dir);
+}
+/// The pack screen's Import: the pack `link` leads to, into the packs folder.
+pub(super) fn import_pack_link(options: &mut OptionsUi, link: &str) {
+    if let Some(screen) = &mut options.pack_screen {
+        screen
+            .importer
+            .start_link(link, &packs_dir(), horizon_core::VANILLA_VERSION);
+    }
+}
+/// What the pack screen's workers finished since the last frame (the Modrinth browser, the
+/// Import tab, files picked on the phone). A pack that landed is listed and, on a phone,
+/// switched on; the screen stays as it is. `vanilla` and `server` list the packs again.
+pub(super) fn drive_pack_screen(options: &mut OptionsUi, vanilla: &Path, server: &[Pack]) {
+    let Some(screen) = &mut options.pack_screen else {
+        return;
+    };
+    #[cfg(target_os = "ios")]
+    {
+        let picked = horizon_threads::ios_launcher::take_picked_packs();
+        if !picked.is_empty() {
+            log::info!("Horizon: importing {} picked file(s)", picked.len());
+            screen.importer.start_files(picked, &packs_dir());
+        }
+    }
+    let mut landed = Vec::new();
+    let mut icons = Vec::new();
+    if let Some(browser) = &mut screen.browser {
+        while let Some(message) = browser.poll() {
+            match message {
+                // The rows draw their icons as they land.
+                pack_browser::Message::Page { offset, .. } => browser.fetch_icons(offset),
+                pack_browser::Message::Icon(id, png) => icons.push((id, png)),
+                pack_browser::Message::Downloaded { project, file } => {
+                    log::info!("Horizon: added the resource pack {file} (Modrinth {project})");
+                    landed.push(file);
+                }
+                pack_browser::Message::DownloadFailed { project, reason } => {
+                    log::warn!("Horizon: installing Modrinth {project} failed: {reason}");
+                }
+                pack_browser::Message::SearchFailed { reason, .. } => {
+                    log::warn!("Horizon: the Modrinth search failed: {reason}");
+                }
+            }
+        }
+    }
+    for (id, png) in icons {
+        if let Some(icon) = pack_screen::load_fetched_icon(&png) {
+            // Tracked, so closing the browser frees it again.
+            screen.keep_browser_icon(pack_screen::icon_texture(&id), icon);
+        }
+    }
+    while let Some(message) = screen.importer.poll() {
+        match message {
+            pack_import::Message::Added(file) => {
+                log::info!("Horizon: imported the resource pack {file}");
+                landed.push(file);
+            }
+            pack_import::Message::Failed(failure) => {
+                log::warn!(
+                    "Horizon: the pack import failed: {} ({})",
+                    failure.key,
+                    failure.detail
+                );
+            }
+            pack_import::Message::Progress(..) => {}
+        }
+    }
+    if landed.is_empty() {
+        return;
+    }
+    // The phone screen lists them in place; the desktop one is made again over them.
+    options.update_pack_infos(pack_infos(vanilla, server), packs::problems(&packs_dir()));
+    if let Some(screen) = options.pack_screen.as_mut().filter(|s| s.phone) {
+        for file in &landed {
+            screen.pack_landed(file);
+        }
+    }
 }
 /// The resource root to load from, given the vanilla root, the selection and
 /// a server's packs, which go on top (`Pack.Position.TOP`, fixed).
@@ -192,6 +289,8 @@ impl Game<'_> {
         let o = &mut self.ui.options;
         o.pack_browser = browsing;
         o.pack_infos = infos;
+        o.pack_problems = packs::problems(&packs_dir());
+        o.pack_pick_files = can_pick_files();
         o.pack_selection = self.settings.resource_packs.clone();
         o.pack_screen = None;
     }
@@ -204,40 +303,11 @@ impl Game<'_> {
     /// a worker under the progress overlay (`LoadingOverlay` over
     /// `ReloadableResourceManager.createReload`'s background executor), so
     /// the window keeps drawing; `drive_pack_reload` applies it.
-    /// Horizon's pack browser: what its worker finished since the last
-    /// frame. A pack that landed becomes an entry in the available list.
+    /// The pack screen's workers (Modrinth, the Import tab, files picked on the phone): what
+    /// they finished since the last frame.
     pub(super) fn drive_pack_browser(&mut self) {
-        let Some(screen) = &mut self.ui.options.pack_screen else {
-            return;
-        };
-        let Some(browser) = &mut screen.browser else {
-            return;
-        };
-        let Some(message) = browser.poll() else {
-            return;
-        };
-        if let pack_browser::Message::Results(_) = &message {
-            // The rows draw their icons as they land.
-            browser.fetch_icons();
-        }
-        if let pack_browser::Message::Icon(id, png) = &message {
-            let key = pack_screen::icon_texture(id);
-            if let Some(icon) = pack_screen::load_fetched_icon(png) {
-                // Tracked, so closing the browser frees it again.
-                screen.keep_browser_icon(key, icon);
-            }
-            return;
-        }
-        if let pack_browser::Message::Downloaded(name) = message {
-            log::info!("Horizon: added the resource pack {name}");
-            // Rebuilding the screen would shut the list; keep it and only
-            // refresh what the lists read.
-            let selection = self.settings.resource_packs.clone();
-            let infos = pack_infos(&self.vanilla_root(), &self.server_packs.active);
-            self.ui.options.pack_infos = infos;
-            self.ui.options.pack_selection = selection;
-            self.ui.options.pack_screen = None;
-        }
+        let vanilla = self.vanilla_root();
+        drive_pack_screen(&mut self.ui.options, &vanilla, &self.server_packs.active);
     }
     pub(super) fn reload_packs(&mut self) {
         // Pack reload updates tail-owned mob metadata. Keep menus responsive

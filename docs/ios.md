@@ -51,6 +51,25 @@ The game folder is the app's Documents, visible in the Files app: `saves/`, `opt
 `resourcepacks/`, and `home/logs/latest.log` and `home/crash-reports/` for bug reports.
 `ios-resources-error.txt` appears there when unpacking the resources failed.
 
+## Resource packs
+
+On phones the pack screen has its own layout (`crates/horizon-client-render/src/pack_screen/
+phone.rs`); desktops keep vanilla's two lists.
+
+- *Your packs*: one scrolling list with Active (top wins), Available and Not loaded. A tap on a
+  row turns the pack on or off; a drag only scrolls. Not loaded lists what in `resourcepacks/`
+  isn't a pack, with the reason (`packs::problems`).
+- *Browse*: Modrinth's resource packs, a page of 20 at a time, the next one as the list nears its
+  end. Install takes the newest version made for this game, else the newest at all, and turns
+  the pack on when it works with this version.
+- *Import* (`pack_import.rs`): a pasted link, or *Choose a file*, the system's document picker
+  (`packaging/ios/swift/PackPicker.swift`). Direct links are fetched as they are; Google Drive,
+  Dropbox, pixeldrain and GitHub links are turned into their download addresses; a MediaFire page
+  gives its download button's link. gofile, MEGA, CurseForge and Planet Minecraft are named as
+  browser-only, since they keep their files from apps. What arrives must be a zip with a
+  `pack.mcmeta`; one zipped a folder too deep is rewritten with that folder moved up.
+- The keyboard comes up only when a box is tapped, and Return searches or imports.
+
 ## Touch controls
 
 `crates/horizon-client/src/game/touch.rs`.

@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 /// The launcher's actions, as Swift sent them, for the game to take on its next turn.
 static ACTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Files picked in the pack screen's file picker (PackPicker.swift), for the game to import.
+static PICKED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
 #[cfg(horizon_swift_ui)]
 mod swift {
@@ -17,7 +19,45 @@ mod swift {
         pub fn hz_launcher_show() -> bool;
         pub fn hz_launcher_hide();
         pub fn hz_launcher_update(json: *const c_char);
+        pub fn hz_pick_packs() -> bool;
     }
+}
+
+/// Whether this build has the pack screen's file picker (it comes with the launcher's Swift).
+pub fn can_pick_packs() -> bool {
+    cfg!(horizon_swift_ui)
+}
+
+/// Shows the system's file picker for resource packs (`.zip`) over the game. False without it,
+/// or without a window to show it over. What is picked comes back through
+/// [`take_picked_packs`].
+pub fn pick_packs() -> bool {
+    // SAFETY: PackPicker.swift's function, which takes nothing; on the main thread.
+    #[cfg(horizon_swift_ui)]
+    return unsafe { swift::hz_pick_packs() };
+    #[cfg(not(horizon_swift_ui))]
+    false
+}
+
+/// The files picked since the last call: copies in the app's temporary folder, for the game to
+/// import and remove.
+pub fn take_picked_packs() -> Vec<std::path::PathBuf> {
+    std::mem::take(&mut *PICKED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Called by PackPicker.swift for each file picked.
+#[cfg(horizon_swift_ui)]
+#[unsafe(no_mangle)]
+pub extern "C" fn hz_pack_picked(path: *const std::ffi::c_char) {
+    if path.is_null() {
+        return;
+    }
+    // SAFETY: Swift passes a NUL-terminated string that lives for the call.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy().into_owned();
+    PICKED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(path.into());
 }
 
 /// Whether this build has the launcher.

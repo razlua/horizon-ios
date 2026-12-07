@@ -169,7 +169,8 @@ impl Game<'_> {
         self.pack_folder = Some((now, signature));
         if changed {
             let infos = super::packs::pack_infos(&self.vanilla_root(), &self.server_packs.active);
-            self.ui.options.update_pack_infos(infos);
+            let problems = horizon_client::packs::problems(&super::packs::packs_dir());
+            self.ui.options.update_pack_infos(infos, problems);
         }
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
@@ -381,6 +382,14 @@ impl Game<'_> {
                     {
                         browser.download(i, &dir, horizon_core::VANILLA_VERSION);
                     }
+                }
+                Event::PickPackFiles => super::packs::pick_pack_files(),
+                Event::PastePackLink => {
+                    let text = horizon_client::clipboard::Clipboard::get(&mut self.clipboard);
+                    self.ui.options.pack_paste(&self.gui.atlas, &text);
+                }
+                Event::ImportPackLink(link) => {
+                    super::packs::import_pack_link(&mut self.ui.options, &link);
                 }
                 Event::DataPacks(ids) => {
                     let resources = self.vanilla_root();

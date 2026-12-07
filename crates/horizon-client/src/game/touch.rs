@@ -1586,6 +1586,16 @@ impl Game<'_> {
     /// have their Done buttons: the keyboard goes away only.
     pub(super) fn keyboard_return(&mut self, event_loop: &dyn EventLoopCtl) {
         self.touch.keyboard_hidden = true;
+        // The pack screen's search and link import run on Return, over the title too.
+        if self.screen == Screen::Options
+            && let Some(events) = self.ui.options.pack_return(&self.gui.atlas)
+        {
+            if let Err(e) = self.handle_option_events(events) {
+                log::warn!("Horizon: the pack screen's Return: {e}");
+            }
+            self.sync_ime();
+            return;
+        }
         if self.title.is_none() && self.player.is_some() {
             self.replay_line("key enter tap", event_loop);
         }

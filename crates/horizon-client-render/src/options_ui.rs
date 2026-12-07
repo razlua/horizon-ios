@@ -1421,6 +1421,13 @@ pub enum Event {
     /// Horizon's own: download the Modrinth hit at this index of the pack
     /// screen's browser. The game owns the packs folder, not this screen.
     DownloadPack(usize),
+    /// The phone pack screen's Choose a file: the system's file picker, for packs to import.
+    PickPackFiles,
+    /// The phone pack screen's Paste: the game puts the clipboard's text into the link box
+    /// (`OptionsUi::pack_paste`).
+    PastePackLink,
+    /// The phone pack screen's Import: the pack this link leads to, into the packs folder.
+    ImportPackLink(String),
     /// Close the options screens (back to the pause menu or title).
     Close,
     /// Settings changed: apply and save them.
@@ -1543,6 +1550,12 @@ pub struct OptionsUi {
     pub pack_browser: bool,
     /// Packs: the packs found and the selection the screen opens with.
     pub pack_infos: Vec<crate::pack_screen::PackInfo>,
+    /// What in `resourcepacks/` isn't a pack, and why (the phone screen lists them).
+    pub pack_problems: Vec<crate::packs::Problem>,
+    /// The pack screen is laid out for a phone (`PackScreen::set_phone`).
+    pub pack_phone: bool,
+    /// The phone has a file picker for the pack screen's Import.
+    pub pack_pick_files: bool,
     pub pack_selection: Vec<String>,
     /// The open pack screen, made at its first frame.
     pub pack_screen: Option<crate::pack_screen::PackScreen>,
@@ -1621,6 +1634,9 @@ impl Default for OptionsUi {
             settings_search,
             pack_browser: false,
             pack_infos: Vec::new(),
+            pack_problems: Vec::new(),
+            pack_phone: cfg!(any(target_os = "ios", target_os = "android")),
+            pack_pick_files: false,
             pack_selection: Vec::new(),
             pack_screen: None,
             data_pack_dir: None,
@@ -2069,7 +2085,19 @@ impl OptionsUi {
     /// The packs in `resourcepacks/` changed while the pack screen is open
     /// (`PackSelectionScreen`'s directory watcher): the screen is made again over
     /// `infos`, keeping the selection made on it so far.
-    pub fn update_pack_infos(&mut self, infos: Vec<crate::pack_screen::PackInfo>) {
+    pub fn update_pack_infos(
+        &mut self,
+        infos: Vec<crate::pack_screen::PackInfo>,
+        problems: Vec<crate::packs::Problem>,
+    ) {
+        // The phone screen stays as it is (its tab, the browser and its search, an import
+        // under way) and only lists the packs again.
+        if let Some(p) = self.pack_screen.as_mut().filter(|p| p.phone) {
+            p.refresh_packs(infos.clone(), problems.clone());
+            self.pack_infos = infos;
+            self.pack_problems = problems;
+            return;
+        }
         if let Some(p) = self.pack_screen.take()
             && p.changed
         {
@@ -2077,6 +2105,34 @@ impl OptionsUi {
             self.pack_reselected = true;
         }
         self.pack_infos = infos;
+        self.pack_problems = problems;
+    }
+    /// The pack screen's actions that the game carries out, as events.
+    fn pack_events(action: crate::pack_screen::Action) -> Vec<Event> {
+        use crate::pack_screen::Action;
+        match action {
+            Action::BrowsePick(i) => vec![Event::DownloadPack(i)],
+            Action::PickFiles => vec![Event::PickPackFiles],
+            Action::Paste => vec![Event::PastePackLink],
+            Action::ImportLink(link) => vec![Event::ImportPackLink(link)],
+            Action::None | Action::OpenFolder | Action::Done => Vec::new(),
+        }
+    }
+    /// The iOS keyboard's Return over the pack screen: its search or import runs (`None` when
+    /// the pack screen isn't open).
+    pub fn pack_return(&mut self, atlas: &HudAtlas) -> Option<Vec<Event>> {
+        if self.resource_error.is_some() || self.page() != Page::Packs {
+            return None;
+        }
+        let p = self.pack_screen.as_mut()?;
+        let m = crate::screen_draw::Measure(&atlas.font);
+        Some(Self::pack_events(p.enter(&m)))
+    }
+    /// The clipboard's text into the pack screen's link box (its Paste button).
+    pub fn pack_paste(&mut self, atlas: &HudAtlas, text: &str) {
+        if let Some(p) = &mut self.pack_screen {
+            p.paste_link(&crate::screen_draw::Measure(&atlas.font), text);
+        }
     }
     pub fn page(&self) -> Page {
         *self.stack.last().unwrap_or(&Page::Main)
@@ -4069,10 +4125,7 @@ impl OptionsUi {
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),
-                crate::pack_screen::Action::BrowsePick(i) => {
-                    events.push(Event::DownloadPack(i));
-                }
-                crate::pack_screen::Action::None => {}
+                action => events.extend(Self::pack_events(action)),
             }
             return events;
         }
@@ -4401,7 +4454,14 @@ impl OptionsUi {
     pub fn release(&mut self) -> Vec<Event> {
         self.scrollbar_drag_y = None;
         if let Some(p) = &mut self.pack_screen {
-            p.release();
+            // A tap on the phone pack screen's list happens as the finger lifts.
+            let action = p.release();
+            if self.stack.last() == Some(&Page::Packs) {
+                let events = Self::pack_events(action);
+                if !events.is_empty() {
+                    return events;
+                }
+            }
         }
         // AbstractSliderButton suppresses the press sound and plays once on
         // release, even if the pointer has left the widget or its value stayed.
@@ -4629,6 +4689,12 @@ impl OptionsUi {
                 );
                 screen.browsing_allowed = self.pack_browser;
                 screen.changed = std::mem::take(&mut self.pack_reselected);
+                // Create World's data packs keep vanilla's screen.
+                if self.data_pack_dir.is_none() {
+                    screen.problems = self.pack_problems.clone();
+                    screen.pick_files = self.pack_pick_files;
+                    screen.set_phone(self.pack_phone);
+                }
                 self.pack_screen = Some(screen);
             }
         }
@@ -4867,6 +4933,13 @@ impl OptionsUi {
                 K::Backspace => {
                     p.erase(&m, 1);
                     return Vec::new();
+                }
+                // The browser's search, a phone's import (and its keyboard goes away).
+                K::Enter | K::NumpadEnter
+                    if (p.phone && p.search_focused()) || (!p.phone && p.browser.is_some()) =>
+                {
+                    let action = p.enter(&m);
+                    return Self::pack_events(action);
                 }
                 _ => {}
             }

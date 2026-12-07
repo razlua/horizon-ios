@@ -123,6 +123,15 @@ On iPhones with ProMotion it runs at the screen's full 120 Hz.
   opens the download page.
 - On iPhone, saves, options, resource packs and logs are in the Files app, under
   *On My iPhone → Ferrite*.
+- The resource pack screen is made for the phone. *Your packs* is one list you scroll with a
+  finger: tap a pack to turn it on or off, and use the arrows to put one above another (higher
+  packs win). Files in the packs folder that aren't packs are listed under *Not loaded* with the
+  reason, such as a pack zipped one folder too deep or a Bedrock pack. *Browse* searches Modrinth
+  and loads more as you scroll; Install adds a pack and turns it on. *Import* takes a link
+  (catbox, MediaFire, Dropbox, Google Drive, Discord, GitHub, pixeldrain, Modrinth, or any link to
+  a .zip) or a file you choose on the phone. A pack zipped one folder too deep is fixed as it
+  comes in. gofile, MEGA and CurseForge only give files to a browser: download the pack in Safari,
+  then use *Choose a file*.
 - Profiles on the launcher's Play tab keep separate settings, keybinds and servers lists (PvP,
   survival...), with worlds, packs and mods shared.
 - The game pauses and saves when you leave the app. Close, beside Extra Settings on the main

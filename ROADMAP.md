@@ -54,6 +54,8 @@ redstone, multiplayer and so on) comes from upstream.
       share Edit HUD layouts.
 - [x] Heat Guard: lower settings for now while the phone runs hot. Game Mode on iOS 18.
 - [x] A narrator, with text-to-speech through `AVSpeechSynthesizer`.
+- [x] A resource pack screen made for the phone: one scrolling list, Modrinth with every result,
+      importing from a link or a file, and the reason a file isn't a pack.
 
 ## Next
 

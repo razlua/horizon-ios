@@ -14,6 +14,9 @@ use crate::{
 };
 use std::{collections::HashMap, sync::Arc};
 
+mod phone;
+pub use phone::Tab;
+
 /// `PackCompatibility`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compat {
@@ -323,6 +326,13 @@ pub enum Action {
     /// Horizon's own: a Modrinth hit the player picked, to download into the
     /// packs folder. The screen does not know where that is.
     BrowsePick(usize),
+    /// Phones: the Import tab's Choose a file, the system's file picker.
+    PickFiles,
+    /// Phones: the Import tab's Paste, the clipboard's text into the link box
+    /// ([`PackScreen::paste_link`]).
+    Paste,
+    /// Phones: import the pack this link leads to.
+    ImportLink(String),
 }
 
 /// The pack screen and its state.
@@ -364,6 +374,21 @@ pub struct PackScreen {
     browser_search: TextField,
     /// The browser's search box has the keyboard.
     browser_focus: bool,
+    /// How far the desktop browser's cards are scrolled, in GUI pixels.
+    browser_scroll: i32,
+    /// Phones: the screen laid out for a finger ([`Self::set_phone`]): tabs for the player's
+    /// packs, Modrinth and importing, one list that scrolls, and the keyboard only once a box
+    /// is tapped. Elsewhere the screen is vanilla's.
+    pub phone: bool,
+    phone_ui: phone::Phone,
+    /// What in the packs folder isn't a pack, and why ([`crate::packs::problems`]): the phone
+    /// screen lists them, so a file that doesn't show up says why.
+    pub problems: Vec<crate::packs::Problem>,
+    /// The Import tab's work: a link's download, or files picked on the phone.
+    pub importer: crate::pack_import::Importer,
+    /// Whether the phone has a file picker for Import's Choose a file (else it opens the
+    /// packs folder).
+    pub pick_files: bool,
 }
 
 fn tr(key: &str) -> Text {
@@ -452,6 +477,12 @@ impl PackScreen {
                 field
             },
             browser_focus: false,
+            browser_scroll: 0,
+            phone: false,
+            phone_ui: phone::Phone::default(),
+            problems: Vec::new(),
+            importer: crate::pack_import::Importer::new(),
+            pick_files: false,
             changed: false,
         };
         s.reposition(m);
@@ -594,6 +625,8 @@ impl PackScreen {
     pub fn button_at(&self, m: &Measure, x: f64, y: f64) -> bool {
         let buttons = if let Some(c) = &self.confirm {
             self.confirm_layout(m, c).2
+        } else if self.phone {
+            return self.phone_button_at(m, x, y);
         } else {
             self.footer()
         };
@@ -605,6 +638,9 @@ impl PackScreen {
     pub fn click(&mut self, m: &Measure, x: f64, y: f64) -> Action {
         if self.confirm.is_some() {
             return self.confirm_click(m, x, y);
+        }
+        if self.phone {
+            return self.phone_click(m, x, y);
         }
         if let Some(action) = self.browser_click(m, x, y) {
             return action;
@@ -812,18 +848,38 @@ impl PackScreen {
     /// The mouse wheel (`AbstractScrollArea.mouseScrolled`).
     /// The pointer moved with the button held: a held scrollbar follows it.
     pub fn drag(&mut self, y: f64) {
+        if self.phone {
+            self.phone_drag(y);
+            return;
+        }
         for l in &mut self.lists {
             l.drag(y);
         }
     }
-    /// `onRelease`.
-    pub fn release(&mut self) {
+    /// `onRelease`. Phones: a tap on the list happens here, once the finger lifts where it
+    /// landed (an Install comes back as [`Action::BrowsePick`]).
+    pub fn release(&mut self) -> Action {
+        if self.phone {
+            return self.phone_release();
+        }
         for l in &mut self.lists {
             l.held = None;
         }
+        Action::None
     }
     pub fn scroll(&mut self, x: f64, y: f64, amount: f64) {
-        if self.confirm.is_some() || self.search.contains(x, y) {
+        if self.confirm.is_some() {
+            return;
+        }
+        if self.phone {
+            self.phone_scroll(amount);
+            return;
+        }
+        if self.browsing_allowed && self.browser.is_some() {
+            self.browser_scroll_by(-(amount * 18.0) as i32);
+            return;
+        }
+        if self.search.contains(x, y) {
             return;
         }
         for l in &mut self.lists {
@@ -835,6 +891,12 @@ impl PackScreen {
     }
     /// Typed text, when the search box has the focus.
     pub fn type_text(&mut self, m: &Measure, s: &str) {
+        if self.phone {
+            if self.confirm.is_none() {
+                self.phone_type(m, s);
+            }
+            return;
+        }
         if self.browser.is_some() {
             self.browser_search.insert_text(m, s);
             return;
@@ -853,6 +915,9 @@ impl PackScreen {
         if !self.search_focused() {
             return false;
         }
+        if self.phone {
+            return self.phone_shortcut(m, shortcut, clipboard);
+        }
         if self.search.shortcut(m, shortcut, clipboard) {
             self.filter(None);
         }
@@ -860,6 +925,12 @@ impl PackScreen {
     }
     /// Backspace in the search box.
     pub fn erase(&mut self, m: &Measure, count: isize) {
+        if self.phone {
+            if self.confirm.is_none() {
+                self.phone_erase(m, count);
+            }
+            return;
+        }
         if self.browser.is_some() {
             self.browser_search.delete_chars(m, -count);
             return;
@@ -893,17 +964,58 @@ impl PackScreen {
         if let Some(browser) = &mut self.browser {
             browser.query = query;
             browser.search();
+            self.browser_scroll = 0;
+            self.phone_ui.scroll[Tab::Browse as usize] = 0.0;
         }
+    }
+    /// Enter (or the phone keyboard's Return): the browser searches what was typed; on a phone
+    /// Import imports the link, and the keyboard goes away.
+    pub fn enter(&mut self, _m: &Measure) -> Action {
+        if self.confirm.is_some() {
+            return Action::None;
+        }
+        if self.phone {
+            return self.phone_enter();
+        }
+        if self.browsing_allowed && self.browser.is_some() {
+            self.browser_submit();
+        }
+        Action::None
+    }
+    /// The packs folder changed while the screen is open (a pack landed, or the player put one
+    /// in): the lists again over `packs`, keeping what is on and in which order, the tab, the
+    /// browser and its search. `changed` stays as it was.
+    pub fn refresh_packs(&mut self, packs: Vec<PackInfo>, problems: Vec<crate::packs::Problem>) {
+        let selected = self.model.commit();
+        // The installed packs' icons again; the browser's stay.
+        let browser_icons = &self.browser_icons;
+        self.icons.retain(|key, _| browser_icons.contains(key));
+        for p in &packs {
+            if let Some(icon) = &p.icon {
+                self.icons.insert(icon_texture(&p.id), icon.clone());
+            }
+        }
+        self.model = SelectionModel::new(packs.iter().map(PackInfo::selectable).collect(), &selected);
+        self.packs = packs;
+        self.problems = problems;
+        self.populate(None);
     }
     /// Whether the browser's own search box has the keyboard, so the game
     /// sends it typing rather than treating it as a hotkey.
     pub fn browser_typing(&self) -> bool {
+        if self.phone {
+            return self.phone_ui.field == Some(phone::Field::Browse);
+        }
         // The browser has one text field, so it always takes typing. Clearing
         // it on a click elsewhere made typing after picking a filter or a card
         // go nowhere, and Search then submitted stale text.
         self.browser.is_some()
     }
     pub fn search_focused(&self) -> bool {
+        if self.phone {
+            // A box has the keyboard only once it was tapped.
+            return self.confirm.is_none() && self.phone_ui.field.is_some();
+        }
         // The browser's own box counts: the game routes typing by this.
         self.browser_typing() || (self.confirm.is_none() && self.focus == Focus::Search)
     }
@@ -912,6 +1024,9 @@ impl PackScreen {
         self.width = width;
         self.height = height;
         self.reposition(m);
+        if self.phone {
+            self.place_phone_fields();
+        }
     }
     /// `PackSelectionModel.commit`: the selection as options.txt stores it.
     pub fn commit(&self) -> Vec<String> {
@@ -971,6 +1086,10 @@ impl PackScreen {
             }
             return out;
         }
+        if self.phone {
+            self.phone_draw(&mut out, m, mouse, blink_ms, now_ms);
+            return out;
+        }
         let [(tx, ty), (dx, dy), _] = self.header(m);
         d::string_widget(&mut out, m, &self.title, tx, ty, 0);
         d::string_widget(
@@ -1007,6 +1126,7 @@ impl PackScreen {
             if d::inside(point, bx, by, BACK_W, BACK_H) {
                 self.browser = None;
                 self.browser_focus = false;
+                self.browser_scroll = 0;
                 // Back to the vanilla pack screen, which wants no backdrop.
                 self.backdrop = Backdrop::None;
                 self.release_browser_icons();
@@ -1037,16 +1157,24 @@ impl PackScreen {
                         browser.query = query;
                         browser.search();
                     }
+                    self.browser_scroll = 0;
                     return Some(Action::None);
                 }
             }
-            let fits = self.browser_row_count();
-            let busy = self.browser.as_ref().is_some_and(|b| b.busy);
+            let installing = self
+                .browser
+                .as_ref()
+                .is_some_and(|b| b.installing.is_some());
             let hits = self.browser.as_ref().map_or(0, |b| b.hits.len() as i32);
-            for i in 0..hits.min(fits) {
+            let (_, py, _, ph) = self.browser_area();
+            for i in 0..hits {
                 let (ix, iy) = self.install_button(i);
-                if d::inside(point, ix, iy, INSTALL_W, BACK_H) {
-                    if busy {
+                // Only a card's button that shows takes the click.
+                if iy >= py
+                    && iy + BACK_H <= py + ph
+                    && d::inside(point, ix, iy, INSTALL_W, BACK_H)
+                {
+                    if installing {
                         return Some(Action::None);
                     }
                     return Some(Action::BrowsePick(i as usize));
@@ -1108,22 +1236,39 @@ impl PackScreen {
         let (_, _, w, _) = self.browser_area();
         if w >= 360 { 2 } else { 1 }
     }
-    /// The card at `i`: its box in the grid.
+    /// The card at `i`: its box in the grid, as it is scrolled.
     fn card_box(&self, i: i32) -> (i32, i32, i32, i32) {
         let (px, py, pw, _) = self.browser_area();
         let cols = self.browser_columns();
         let cw = (pw - 6 * (cols - 1)) / cols;
         let (cx, cy) = (i % cols, i / cols);
-        (px + cx * (cw + 6), py + cy * (ROW_H + 6), cw, ROW_H)
+        (
+            px + cx * (cw + 6),
+            py + cy * (ROW_H + 6) - self.browser_scroll,
+            cw,
+            ROW_H,
+        )
+    }
+    /// How far the cards can scroll: every one of them, not only those that fit.
+    fn browser_max_scroll(&self) -> i32 {
+        let hits = self.browser.as_ref().map_or(0, |b| b.hits.len() as i32);
+        let rows = (hits + self.browser_columns() - 1) / self.browser_columns();
+        let (_, _, _, ph) = self.browser_area();
+        (rows * (ROW_H + 6) - 6 - ph).max(0)
+    }
+    /// The wheel over the browser; near the end, Modrinth's next page.
+    fn browser_scroll_by(&mut self, delta: i32) {
+        let max = self.browser_max_scroll();
+        self.browser_scroll = (self.browser_scroll + delta).clamp(0, max);
+        if self.browser_scroll >= max - ROW_H
+            && let Some(browser) = &mut self.browser
+        {
+            browser.load_more();
+        }
     }
     /// The filter row `i` in the sidebar.
     fn filter_box(&self, i: i32) -> (i32, i32, i32, i32) {
         (6, TOPBAR_H + 18 + i * FILTER_H, SIDEBAR_W - 12, FILTER_H)
-    }
-    /// How many rows fit the column.
-    fn browser_row_count(&self) -> i32 {
-        let (_, _, _, ph) = self.browser_area();
-        (((ph + 6) / (ROW_H + 6)) * self.browser_columns()).max(0)
     }
     /// Horizon's Add button, and the screen it opens. Nothing is drawn
     /// unless the player turned `packBrowser` on, so the screen's vanilla
@@ -1188,7 +1333,7 @@ impl PackScreen {
             sby,
             SEARCH_BTN_W,
             18,
-            !browser.busy,
+            !browser.searching,
             d::inside(mouse, sbx, sby, SEARCH_BTN_W, 18),
             now_ms,
         );
@@ -1215,7 +1360,7 @@ impl PackScreen {
             d::string_widget(out, m, &label, fx + 11, fy - 1, 0);
         }
         let (px, py, pw, ph) = self.browser_area();
-        let message = if browser.busy && browser.installing.is_none() {
+        let message = if browser.searching {
             Some(tr("horizon.pack.addWorking"))
         } else if let Some(status) = &browser.status {
             Some(Text::translate(
@@ -1238,15 +1383,18 @@ impl PackScreen {
             d::label(out, &lines, px + 4, py + 20, pw - 8, true);
             return;
         }
-        let fits = self.browser_row_count();
+        // Every card, scrolled, clipped to the column.
+        out.push(Draw::Scissor {
+            x0: px.clamp(0, self.width),
+            y0: py.clamp(0, self.height),
+            x1: (px + pw).clamp(0, self.width),
+            y1: (py + ph).clamp(0, self.height),
+        });
         for (i, hit) in browser.hits.iter().enumerate() {
             let i = i as i32;
-            if i >= fits {
-                break;
-            }
             let (cx, cy, cw, ch) = self.card_box(i);
-            if cy + ch > py + ph {
-                break;
+            if cy + ch < py || cy > py + ph {
+                continue;
             }
             let over = d::inside(mouse, cx, cy, cw, ch);
             d::fill(
@@ -1318,8 +1466,8 @@ impl PackScreen {
                 false,
             );
             let (ix, iy) = self.install_button(i);
-            let done = browser.installed.contains(&(i as usize));
-            let running = browser.installing == Some(i as usize);
+            let done = browser.installed.contains_key(&hit.id);
+            let running = browser.installing.as_deref() == Some(hit.id.as_str());
             let label = if done {
                 tr("horizon.pack.installed")
             } else if running {
@@ -1332,7 +1480,7 @@ impl PackScreen {
             let hovered = d::inside(mouse, ix, iy, INSTALL_W, BACK_H);
             let face = if done {
                 INSTALLED_GREEN
-            } else if hovered && !browser.busy {
+            } else if hovered && browser.installing.is_none() {
                 GREEN_HOVER
             } else {
                 GREEN
@@ -1355,6 +1503,12 @@ impl PackScreen {
                 iy + (BACK_H - 8) / 2,
                 0,
             );
+        }
+        out.push(Draw::NoScissor);
+        if browser.loading_more {
+            let t = tr("horizon.pack.phone.loading").with_color(d::GRAY);
+            let tw = m.width(&t);
+            d::text(out, t, px + (pw - tw) / 2, py + ph - 10, d::WHITE, true);
         }
     }
     /// The Add button, just right of the search box.

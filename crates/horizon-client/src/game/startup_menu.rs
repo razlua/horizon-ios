@@ -499,6 +499,8 @@ impl Loading {
         self.menu.options.open_at(false, page);
         self.menu.options.languages = horizon_client::lang::available(&[&self.menu.root]);
         self.menu.options.pack_infos = packs::pack_infos(&self.vanilla_root, &[]);
+        self.menu.options.pack_problems = horizon_client::packs::problems(&packs::packs_dir());
+        self.menu.options.pack_pick_files = packs::can_pick_files();
         self.menu.options.pack_selection = self.settings.resource_packs.clone();
         // Modrinth's packs on the Resource Packs screen, as in game (`refresh_pack_lists`).
         self.menu.options.pack_browser = self.settings.extras.pack_browser
@@ -546,6 +548,16 @@ impl Loading {
                     {
                         browser.download(i, &dir, horizon_core::VANILLA_VERSION);
                     }
+                }
+                Event::PickPackFiles => packs::pick_pack_files(),
+                Event::PastePackLink => {
+                    let text = clipboard::Clipboard::get(&mut self.menu.clipboard);
+                    if let Some(gui) = &self.gui {
+                        self.menu.options.pack_paste(&gui.atlas, &text);
+                    }
+                }
+                Event::ImportPackLink(link) => {
+                    packs::import_pack_link(&mut self.menu.options, &link);
                 }
                 Event::DataPacks(ids) => {
                     let resources = self.vanilla_root.clone();
@@ -1180,6 +1192,8 @@ impl Loading {
                 self.menu.win = None;
             }
         } else if self.menu.options_open {
+            // The pack screen's searches, downloads and imports, as in game (`drive_pack_screen`).
+            packs::drive_pack_screen(&mut self.menu.options, &self.vanilla_root, &[]);
             self.menu
                 .options
                 .draw(&self.settings, batch, &gui.atlas, self.menu.cursor);
