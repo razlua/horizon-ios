@@ -49,6 +49,7 @@ const FOLDER: &str = "horizon.pack.import.error.folder";
 const NO_FILE: &str = "horizon.pack.import.error.noFile";
 const NOT_RESOURCE_PACK: &str = "horizon.pack.import.error.notResourcePack";
 const MEDIAFIRE: &str = "horizon.pack.import.error.mediafire";
+const FLAGGED: &str = "horizon.pack.import.error.flagged";
 const NETWORK: &str = "horizon.pack.import.error.network";
 const GONE: &str = "horizon.pack.import.error.gone";
 const TOO_BIG: &str = "horizon.pack.import.error.tooBig";
@@ -248,6 +249,12 @@ pub fn mediafire_link_in(html: &str) -> Option<String> {
         rest = &tail[end.max(1)..];
     }
     None
+}
+
+/// Whether a MediaFire file page is its malware warning (a file security vendors or Google Safe
+/// Browsing flagged), which has no download link until the warning is accepted. It isn't.
+pub fn mediafire_flagged(html: &str) -> bool {
+    html.contains("class=\"MalwareAdvisory\"")
 }
 
 /// The file name in a `Content-Disposition` header: `filename*` (percent-encoded UTF-8) before
@@ -462,7 +469,9 @@ fn import_link(
         }
         Link::MediaFire(page) => {
             let html = pack_browser::get_text(&page).map_err(|e| fail(NETWORK, e))?;
-            let url = mediafire_link_in(&html).ok_or_else(|| fail(MEDIAFIRE, ""))?;
+            let url = mediafire_link_in(&html).ok_or_else(|| {
+                fail(if mediafire_flagged(&html) { FLAGGED } else { MEDIAFIRE }, "")
+            })?;
             let (body, name) = fetch(&url, progress)?;
             finish(body, name, dir)
         }
@@ -777,6 +786,13 @@ mod tests {
             Some("https://download2390.mediafire.com/abc/def/Pack+v2.zip?a=1&b=2")
         );
         assert_eq!(mediafire_link_in("<html>captcha</html>"), None);
+        assert!(!mediafire_flagged(page));
+        // A flagged file's page: a warning and a button that needs it accepted, no link.
+        let flagged = r#"<div class="MalwareAdvisory"><div class="MalwareAdvisory-body">
+            Malware Detected</div><button type="button" id="deferredDownloadButton"
+            class="MalwareAdvisory-button" disabled>Download Anyway</button></div>"#;
+        assert_eq!(mediafire_link_in(flagged), None);
+        assert!(mediafire_flagged(flagged));
     }
 
     #[test]

@@ -548,6 +548,7 @@
   "horizon.pack.import.error.noFile": "Couldn't find a file in that %s link",
   "horizon.pack.import.error.notResourcePack": "That Modrinth project is a %s, not a resource pack",
   "horizon.pack.import.error.mediafire": "MediaFire didn't give a download link: download the pack in Safari, then tap Choose a file",
+  "horizon.pack.import.error.flagged": "MediaFire flagged that file as malware, so it won't be downloaded: get the pack from its maker's own page instead",
   "horizon.pack.import.error.network": "Couldn't download it: %s",
   "horizon.pack.import.error.gone": "That file isn't there anymore: the link is dead",
   "horizon.pack.import.error.tooBig": "That file is over 512 MB, too big for a resource pack",
