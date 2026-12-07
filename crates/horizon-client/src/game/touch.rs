@@ -28,6 +28,10 @@ const HOLD: Duration = Duration::from_millis(220);
 const LOOK_SCALE: f64 = 0.55;
 /// The move stick past this many radii holds sprint.
 const SPRINT_AT: f32 = 1.6;
+/// Virtual Mouse: the cursor goes this much farther than the finger, as on a trackpad.
+const POINTER_SPEED: f64 = 1.6;
+/// Virtual Mouse: a finger held still this long, then moved, drags with the button down.
+const POINTER_HOLD: Duration = Duration::from_millis(400);
 
 /// What a button on the glass does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -577,6 +581,10 @@ enum Role {
     Key(usize),
     /// On the Esc button: nothing more until it lifts.
     Escape,
+    /// Virtual Mouse: a finger moving the cursor, or a tap that clicks where the cursor is.
+    Pointer,
+    /// Virtual Mouse: held still, then moved: the cursor drags with the left button down.
+    PointerDrag,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -592,6 +600,8 @@ struct Finger {
     /// A scroll's speed in lines a second (smoothed), and when it last moved.
     speed: f64,
     moved_at: Instant,
+    /// Virtual Mouse: it moved past the slop (or helped scroll or right click), so it is no tap.
+    travelled: bool,
 }
 
 /// The fingers down and what they hold.
@@ -631,6 +641,11 @@ pub(super) struct Controls {
     /// The hardware keyboard's keys and the mouse's buttons the game last heard as held.
     pub(super) hardware_keys: Vec<&'static str>,
     pub(super) hardware_mouse: [bool; 3],
+    /// Extra Settings' Virtual Mouse, set by the game before each touch: the window's size while
+    /// a finger in a screen moves a cursor instead of clicking where it lands.
+    pub(super) virtual_mouse: Option<[f64; 2]>,
+    /// Where that cursor is (window pixels); none in the world, so each screen starts it centred.
+    pub(super) cursor: Option<[f64; 2]>,
 }
 
 impl Controls {
@@ -682,7 +697,7 @@ impl Controls {
     fn release(&mut self, layout: &Layout, out: &mut Vec<Out>) {
         for f in self.fingers.drain(..) {
             match f.role {
-                Role::Drag => out.push(Out::Mouse(MouseButton::Left, false)),
+                Role::Drag | Role::PointerDrag => out.push(Out::Mouse(MouseButton::Left, false)),
                 Role::RightDrag => out.push(Out::Mouse(MouseButton::Right, false)),
                 Role::Key(i) => {
                     if let Some(Key::Keys(keys)) = layout.keys.get(i).map(|k| k.key) {
@@ -749,6 +764,13 @@ impl Controls {
                     Role::Look
                 } else if world {
                     self.world_role(at, layout)
+                } else if let Some(screen) = self.virtual_mouse.filter(|_| !self.pointing()) {
+                    // Virtual Mouse: the finger moves the cursor from where it is.
+                    let [x, y] = self.cursor.unwrap_or([screen[0] / 2.0, screen[1] / 2.0]);
+                    let cursor = self.clamp([x, y]);
+                    self.cursor = Some(cursor);
+                    out.push(Out::Cursor(cursor));
+                    Role::Pointer
                 } else if self.fingers.is_empty() {
                     out.push(Out::Cursor(at));
                     Role::Pending
@@ -764,6 +786,7 @@ impl Controls {
                     on_slot: role == Role::Pending && slot_under,
                     speed: 0.0,
                     moved_at: now,
+                    travelled: false,
                 });
                 if let Role::Key(i) = role {
                     match layout.keys[i].key {
@@ -779,6 +802,24 @@ impl Controls {
         }
         self.hold(layout);
         out
+    }
+
+    /// A finger moves the Virtual Mouse's cursor.
+    fn pointing(&self) -> bool {
+        self.fingers
+            .iter()
+            .any(|f| matches!(f.role, Role::Pointer | Role::PointerDrag))
+    }
+
+    /// A point kept on the window, while the Virtual Mouse knows its size.
+    fn clamp(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        match self.virtual_mouse {
+            Some([w, h]) => [
+                x.clamp(0.0, (w - 1.0).max(0.0)),
+                y.clamp(0.0, (h - 1.0).max(0.0)),
+            ],
+            None => [x, y],
+        }
     }
 
     fn world_role(&self, at: [f64; 2], layout: &Layout) -> Role {
@@ -852,6 +893,51 @@ impl Controls {
                     out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
                 }
             }
+            Role::Pointer | Role::PointerDrag => {
+                // Two fingers scrolling move together: the cursor stays where it is.
+                if self.fingers.iter().any(|f| f.role == Role::Scroll) {
+                    self.fingers[i].travelled = true;
+                    return;
+                }
+                let cursor = self.cursor.unwrap_or(f.start);
+                let mut delta = [dx, dy];
+                if !f.travelled {
+                    let (tx, ty) = (at[0] - f.start[0], at[1] - f.start[1]);
+                    if tx.hypot(ty) <= f64::from(layout.slop) {
+                        return;
+                    }
+                    self.fingers[i].travelled = true;
+                    delta = [tx, ty];
+                    if now.duration_since(f.began) >= POINTER_HOLD {
+                        self.fingers[i].role = Role::PointerDrag;
+                        out.push(Out::Cursor(cursor));
+                        out.push(Out::Mouse(MouseButton::Left, true));
+                    }
+                }
+                let moved = self.clamp([
+                    cursor[0] + delta[0] * POINTER_SPEED,
+                    cursor[1] + delta[1] * POINTER_SPEED,
+                ]);
+                if moved != cursor {
+                    self.cursor = Some(moved);
+                    out.push(Out::Cursor(moved));
+                }
+            }
+            // Virtual Mouse: a second finger slid up or down scrolls, as on a trackpad.
+            Role::Second if self.virtual_mouse.is_some() => {
+                let (tx, ty) = (at[0] - f.start[0], at[1] - f.start[1]);
+                if tx.hypot(ty) <= f64::from(layout.slop) {
+                    return;
+                }
+                self.fingers[i].role = Role::Scroll;
+                self.fingers[i].moved_at = now;
+                for other in &mut self.fingers {
+                    if other.role == Role::Pointer {
+                        other.travelled = true;
+                    }
+                }
+                out.push(Out::Wheel(ty as f32 / layout.line));
+            }
             Role::Stick | Role::Second | Role::Escape => {}
         }
     }
@@ -880,6 +966,20 @@ impl Controls {
                 out.push(Out::Cursor(at));
                 out.push(Out::Mouse(MouseButton::Right, false));
             }
+            // Virtual Mouse: a tap clicks where the cursor is, not where the finger landed.
+            Role::Pointer if ended && !f.travelled => {
+                if let Some(cursor) = self.cursor {
+                    out.push(Out::Cursor(cursor));
+                    out.push(Out::Mouse(MouseButton::Left, true));
+                    out.push(Out::Mouse(MouseButton::Left, false));
+                }
+            }
+            Role::PointerDrag => {
+                if let Some(cursor) = self.cursor {
+                    out.push(Out::Cursor(cursor));
+                }
+                out.push(Out::Mouse(MouseButton::Left, false));
+            }
             // A swipe let go while still moving glides on; one that stopped first doesn't.
             Role::Scroll if ended => {
                 let still = now.saturating_duration_since(f.moved_at) > Duration::from_millis(80);
@@ -894,6 +994,15 @@ impl Controls {
                     out.push(Out::Cursor(first.last));
                     out.push(Out::Mouse(MouseButton::Right, true));
                     out.push(Out::Mouse(MouseButton::Right, false));
+                } else if let Some(first) = self.fingers.iter_mut().find(|f| f.role == Role::Pointer)
+                {
+                    // Virtual Mouse: the right click is where the cursor is.
+                    first.travelled = true;
+                    if let Some(cursor) = self.cursor {
+                        out.push(Out::Cursor(cursor));
+                        out.push(Out::Mouse(MouseButton::Right, true));
+                        out.push(Out::Mouse(MouseButton::Right, false));
+                    }
                 }
             }
             Role::Key(i) => {
@@ -973,6 +1082,20 @@ impl Game<'_> {
         let right = ((outer.width as f32 - ox - inner.width as f32) * fx).max(0.0).round();
         let bottom = ((outer.height as f32 - oy - inner.height as f32) * fy).max(0.0).round();
         [left, top, right, bottom]
+    }
+
+    /// Extra Settings' Virtual Mouse, with no keyboard or mouse connected: the window's size
+    /// (`size`, its pixels) for the cursor's bounds.
+    fn virtual_mouse(&self, size: [u32; 2]) -> Option<[f64; 2]> {
+        (horizon_client::ios_extras::virtual_mouse() && !self.touch.keyboard_mouse)
+            .then(|| [f64::from(size[0]), f64::from(size[1])])
+    }
+
+    /// Where the GUI's pixels start in the frame's: the safe area's corner when that is on (the
+    /// GUI is drawn in it, hud::SAFE_INSETS), raised with the chat while the keyboard is up.
+    fn touch_origin(&self, size: [u32; 2]) -> [f32; 2] {
+        let [inset_left, inset_top, _, _] = self.safe_insets();
+        [inset_left, inset_top - self.chat_lift(size) * HudBatch::new(size).scale]
     }
 
     fn touch_layout(&self) -> Option<Layout> {
@@ -1086,11 +1209,10 @@ impl Game<'_> {
             return self.touch_editor_event(&touch, at, size);
         }
         let world = self.touch_world();
-        // The GUI is drawn in the safe area (hud::SAFE_INSETS) when that is on: the pointer is
-        // in its pixels.
-        let [inset_left, inset_top, _, _] = self.safe_insets();
-        // The chat is drawn higher while the keyboard is up (`chat_lift`): so is the pointer.
-        let inset_top = inset_top - self.chat_lift(size) * HudBatch::new(size).scale;
+        // The GUI is drawn in the safe area (hud::SAFE_INSETS) when that is on, and higher with
+        // the chat while the keyboard is up (`chat_lift`): the pointer is in its pixels.
+        let [inset_left, inset_top] = self.touch_origin(size);
+        self.touch.virtual_mouse = self.virtual_mouse(size);
         // The chat screen's own buttons.
         if self.chat_open() && touch.phase == TouchPhase::Started {
             let p = [at[0] as f32, at[1] as f32];
@@ -1104,9 +1226,15 @@ impl Game<'_> {
         // screen's bottom 16 GUI pixels.
         if !world && touch.phase == TouchPhase::Started {
             let batch = HudBatch::new(size);
+            // With the Virtual Mouse a tap clicks where the cursor is, not under the finger.
+            let point = match (self.touch.virtual_mouse, self.touch.cursor) {
+                (Some(_), Some(cursor)) => cursor,
+                (Some([w, h]), None) => [w / 2.0, h / 2.0],
+                (None, _) => at,
+            };
             let gui = (
-                (at[0] as f32 - inset_left) / batch.scale,
-                (at[1] as f32 - inset_top) / batch.scale,
+                (point[0] as f32 - inset_left) / batch.scale,
+                (point[1] as f32 - inset_top) / batch.scale,
             );
             let chat_line = self.chat_open() && gui.1 >= batch.height - 16.0;
             self.touch.keyboard_hidden =
@@ -1143,15 +1271,8 @@ impl Game<'_> {
             id: 0,
         };
         let at = touch_pixels(&window, size, &touch);
-        let [inset_left, inset_top, _, _] = self.safe_insets();
-        let inset_top = inset_top - self.chat_lift(size) * HudBatch::new(size).scale;
-        let id = window.id();
-        self.touch_outs(
-            event_loop,
-            id,
-            vec![Out::Cursor(at)],
-            [inset_left, inset_top],
-        );
+        let origin = self.touch_origin(size);
+        self.touch_outs(event_loop, window.id(), vec![Out::Cursor(at)], origin);
     }
 
     /// Each frame: a list let go mid-swipe keeps gliding.
@@ -1159,13 +1280,27 @@ impl Game<'_> {
         if !Controls::enabled() {
             return;
         }
+        let Some(id) = self.window.as_ref().map(|w| w.id()) else {
+            return;
+        };
+        // Virtual Mouse: the cursor starts in the middle of each screen, as a mouse's does when
+        // a screen lets go of it.
+        if self.touch_world() {
+            self.touch.cursor = None;
+        } else if self.touch.cursor.is_none()
+            && !self.touch.hardware
+            && let Some(size) = self.touch_size()
+            && let Some([w, h]) = self.virtual_mouse(size)
+        {
+            let centre = [w / 2.0, h / 2.0];
+            self.touch.cursor = Some(centre);
+            let origin = self.touch_origin(size);
+            self.touch_outs(event_loop, id, vec![Out::Cursor(centre)], origin);
+        }
         let outs = self.touch.fling_frame(Instant::now());
         if outs.is_empty() {
             return;
         }
-        let Some(id) = self.window.as_ref().map(|w| w.id()) else {
-            return;
-        };
         self.touch_outs(event_loop, id, outs, [0.0, 0.0]);
     }
 
@@ -1442,7 +1577,16 @@ impl Game<'_> {
                 batch.text(atlas, label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, white, true);
             }
         }
-        if !self.touch_world() || self.ui.hide_gui {
+        if !self.touch_world() {
+            // Virtual Mouse: the cursor over the screen, where a tap clicks.
+            if self.virtual_mouse(size).is_some()
+                && let Some([x, y]) = self.touch.cursor
+            {
+                super::pad_menu::draw_arrow(batch, atlas, x as f32 / s, y as f32 / s);
+            }
+            return;
+        }
+        if self.ui.hide_gui {
             return;
         }
         for (i, key) in layout.keys.iter().enumerate() {
@@ -1666,6 +1810,137 @@ mod tests {
         c.touch(2, TouchPhase::Moved, [400.0, 600.0], t0 + HOLD, false, &l);
         let closed = c.touch(2, TouchPhase::Moved, [410.0, 600.0], t0 + HOLD, true, &l);
         assert_eq!(closed[0], Out::Mouse(MouseButton::Right, false));
+    }
+
+    fn virtual_mouse() -> Controls {
+        Controls {
+            virtual_mouse: Some([f64::from(SIZE[0]), f64::from(SIZE[1])]),
+            ..Controls::default()
+        }
+    }
+    const MIDDLE: [f64; 2] = [SIZE[0] as f64 / 2.0, SIZE[1] as f64 / 2.0];
+
+    #[test]
+    fn with_the_virtual_mouse_a_tap_clicks_at_the_cursor_not_the_finger() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = virtual_mouse();
+        assert_eq!(
+            c.touch(1, TouchPhase::Started, [300.0, 200.0], t0, false, &l),
+            [Out::Cursor(MIDDLE)]
+        );
+        assert_eq!(
+            c.touch(1, TouchPhase::Ended, [302.0, 201.0], t0, false, &l),
+            [
+                Out::Cursor(MIDDLE),
+                Out::Mouse(MouseButton::Left, true),
+                Out::Mouse(MouseButton::Left, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn with_the_virtual_mouse_a_slide_moves_the_cursor_and_clicks_nothing() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [300.0, 600.0], t0, false, &l);
+        // Inside the slop: still a tap, the cursor stays.
+        let slop = f64::from(l.slop) / 2.0;
+        assert!(c.touch(1, TouchPhase::Moved, [300.0 + slop, 600.0], t0, false, &l).is_empty());
+        // Past it: the whole way from where the finger landed, faster than the finger.
+        let first = [MIDDLE[0] + 200.0 * POINTER_SPEED, MIDDLE[1]];
+        assert_eq!(
+            c.touch(1, TouchPhase::Moved, [500.0, 600.0], t0, false, &l),
+            [Out::Cursor(first)]
+        );
+        let second = [first[0], first[1] + 50.0 * POINTER_SPEED];
+        assert_eq!(
+            c.touch(1, TouchPhase::Moved, [500.0, 650.0], t0, false, &l),
+            [Out::Cursor(second)]
+        );
+        assert!(c.touch(1, TouchPhase::Ended, [500.0, 650.0], t0, false, &l).is_empty());
+        // The next finger picks the cursor up where it was left.
+        assert_eq!(
+            c.touch(2, TouchPhase::Started, [2000.0, 100.0], t0, false, &l),
+            [Out::Cursor(second)]
+        );
+    }
+
+    #[test]
+    fn the_virtual_mouse_stays_on_the_screen() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [100.0, 100.0], t0, false, &l);
+        let out = c.touch(1, TouchPhase::Moved, [2500.0, 1100.0], t0, false, &l);
+        assert_eq!(out, [Out::Cursor([f64::from(SIZE[0]) - 1.0, f64::from(SIZE[1]) - 1.0])]);
+        // Pushed against the corner it doesn't move, so nothing is sent.
+        assert!(c.touch(1, TouchPhase::Moved, [2550.0, 1150.0], t0, false, &l).is_empty());
+    }
+
+    #[test]
+    fn with_the_virtual_mouse_held_then_slid_drags_with_the_button_down() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [300.0, 600.0], t0, false, &l);
+        let moved = c.touch(1, TouchPhase::Moved, [400.0, 600.0], t0 + POINTER_HOLD, false, &l);
+        let to = [MIDDLE[0] + 100.0 * POINTER_SPEED, MIDDLE[1]];
+        assert_eq!(
+            moved,
+            [
+                Out::Cursor(MIDDLE),
+                Out::Mouse(MouseButton::Left, true),
+                Out::Cursor(to)
+            ]
+        );
+        assert_eq!(
+            c.touch(1, TouchPhase::Ended, [400.0, 600.0], t0 + POINTER_HOLD, false, &l),
+            [Out::Cursor(to), Out::Mouse(MouseButton::Left, false)]
+        );
+        // A screen closing mid-drag lets go of the button.
+        c.touch(2, TouchPhase::Started, [300.0, 600.0], t0, false, &l);
+        c.touch(2, TouchPhase::Moved, [400.0, 600.0], t0 + POINTER_HOLD, false, &l);
+        let closed = c.touch(2, TouchPhase::Moved, [410.0, 600.0], t0 + POINTER_HOLD, true, &l);
+        assert_eq!(closed[0], Out::Mouse(MouseButton::Left, false));
+    }
+
+    #[test]
+    fn with_the_virtual_mouse_a_second_finger_right_clicks_or_scrolls() {
+        let (l, t0) = (layout(), Instant::now());
+        // A tap of a second finger: a right click at the cursor, and the first lifts quietly.
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [300.0, 600.0], t0, false, &l);
+        assert!(c.touch(2, TouchPhase::Started, [500.0, 600.0], t0, false, &l).is_empty());
+        assert_eq!(
+            c.touch(2, TouchPhase::Ended, [500.0, 600.0], t0, false, &l),
+            [
+                Out::Cursor(MIDDLE),
+                Out::Mouse(MouseButton::Right, true),
+                Out::Mouse(MouseButton::Right, false)
+            ]
+        );
+        assert!(c.touch(1, TouchPhase::Ended, [300.0, 600.0], t0, false, &l).is_empty());
+        // Two fingers slid down: a scroll; the cursor stays and nothing clicks.
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [300.0, 600.0], t0, false, &l);
+        c.touch(2, TouchPhase::Started, [500.0, 600.0], t0, false, &l);
+        let line = f64::from(l.line);
+        assert_eq!(
+            c.touch(2, TouchPhase::Moved, [500.0, 600.0 + line * 2.0], t0, false, &l),
+            [Out::Wheel(2.0)]
+        );
+        assert!(c.touch(1, TouchPhase::Moved, [300.0, 600.0 + line * 2.0], t0, false, &l).is_empty());
+        assert!(c.touch(2, TouchPhase::Ended, [500.0, 600.0 + line * 2.0], t0, false, &l).is_empty());
+        assert!(c.touch(1, TouchPhase::Ended, [300.0, 600.0 + line * 2.0], t0, false, &l).is_empty());
+    }
+
+    #[test]
+    fn the_virtual_mouse_leaves_the_world_alone() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = virtual_mouse();
+        c.touch(1, TouchPhase::Started, [1300.0, 300.0], t0, true, &l);
+        assert_eq!(
+            c.touch(1, TouchPhase::Moved, [1310.0, 300.0], t0, true, &l),
+            [Out::Look(10.0 * LOOK_SCALE, 0.0)]
+        );
     }
 
     #[test]

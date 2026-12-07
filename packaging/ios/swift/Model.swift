@@ -112,6 +112,10 @@ struct SettingsState: Decodable {
     var render_distance: Int
     var max_fps: Int
     var battery: Bool
+    /// The world's share of the screen's pixels, 50 to 100.
+    var resolution_scale: Int?
+    /// The frame rate overlay is on.
+    var show_fps: Bool?
     var extras: [ExtraSetting]
 }
 

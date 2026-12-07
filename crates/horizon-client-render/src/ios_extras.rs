@@ -14,6 +14,7 @@ static KEEP_AWAKE: AtomicBool = AtomicBool::new(false);
 static SPEED_TRADE: AtomicBool = AtomicBool::new(true);
 static SPEED_RATE: AtomicU32 = AtomicU32::new(10);
 static SPEED_TOGGLE: AtomicBool = AtomicBool::new(false);
+static VIRTUAL_MOUSE: AtomicBool = AtomicBool::new(false);
 
 /// The page's settings, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,9 +34,11 @@ pub enum Item {
     SpeedTradeRate,
     /// Speed Trade trades while its button is held, or from one tap to the next.
     SpeedTradeMode,
+    /// In menus a finger moves a cursor, as on a trackpad, instead of tapping where it lands.
+    VirtualMouse,
 }
 
-pub const ITEMS: [Item; 7] = [
+pub const ITEMS: [Item; 8] = [
     Item::SafeArea,
     Item::Opacity,
     Item::LookSpeed,
@@ -43,6 +46,7 @@ pub const ITEMS: [Item; 7] = [
     Item::SpeedTrade,
     Item::SpeedTradeRate,
     Item::SpeedTradeMode,
+    Item::VirtualMouse,
 ];
 
 const OPACITIES: [u32; 5] = [100, 75, 50, 35, 20];
@@ -80,6 +84,7 @@ fn load() {
                     }
                 }
                 "speedTradeMode" => SPEED_TOGGLE.store(value == "toggle", Relaxed),
+                "virtualMouse" => VIRTUAL_MOUSE.store(value == "true", Relaxed),
                 _ => {}
             }
         }
@@ -88,7 +93,7 @@ fn load() {
 
 fn save() {
     let text = format!(
-        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\n",
+        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\nvirtualMouse:{}\n",
         SAFE_AREA.load(Relaxed),
         OPACITY.load(Relaxed),
         LOOK_SPEED.load(Relaxed),
@@ -96,6 +101,7 @@ fn save() {
         SPEED_TRADE.load(Relaxed),
         SPEED_RATE.load(Relaxed),
         if SPEED_TOGGLE.load(Relaxed) { "toggle" } else { "hold" },
+        VIRTUAL_MOUSE.load(Relaxed),
     );
     if let Err(e) = std::fs::write(FILE, text) {
         log::warn!("Horizon: {FILE} could not be saved: {e}");
@@ -144,6 +150,12 @@ pub fn speed_trade_toggle() -> bool {
     SPEED_TOGGLE.load(Relaxed)
 }
 
+/// Whether a finger moves a cursor in menus (a trackpad) instead of tapping where it lands.
+pub fn virtual_mouse() -> bool {
+    load();
+    VIRTUAL_MOUSE.load(Relaxed)
+}
+
 fn rate_name(rate: u32) -> &'static str {
     match rate {
         0..=5 => "Normal",
@@ -173,6 +185,7 @@ pub fn label(item: Item) -> String {
             "Speed Trade Mode: {}",
             if SPEED_TOGGLE.load(Relaxed) { "Tap on/off" } else { "Hold" }
         ),
+        Item::VirtualMouse => format!("Virtual Mouse: {}", on_off(VIRTUAL_MOUSE.load(Relaxed))),
     }
 }
 
@@ -186,6 +199,7 @@ pub fn help(item: Item) -> &'static str {
         Item::SpeedTrade => "A trade button that repeats.",
         Item::SpeedTradeRate => "How fast Speed Trade trades.",
         Item::SpeedTradeMode => "Hold the button, or tap on/off.",
+        Item::VirtualMouse => "A cursor you drag in menus.",
     }
 }
 
@@ -217,6 +231,9 @@ pub fn cycle(item: Item, back: bool) {
         }
         Item::SpeedTradeMode => {
             SPEED_TOGGLE.fetch_xor(true, Relaxed);
+        }
+        Item::VirtualMouse => {
+            VIRTUAL_MOUSE.fetch_xor(true, Relaxed);
         }
     }
     save();

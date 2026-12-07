@@ -1494,33 +1494,7 @@ impl Game<'_> {
             self.draw_pad_focus(batch, focus);
             return;
         }
-        // An arrow, outlined, pointing up-left at (x, y).
-        let atlas = &self.gui.atlas;
-        let (x, y) = (x.floor(), y.floor());
-        const ROWS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 4, 2, 1];
-        for (i, &w) in ROWS.iter().enumerate() {
-            let row = y + i as f32;
-            batch.fill(
-                atlas,
-                x - 1.0,
-                row,
-                f32::from(w) + 2.0,
-                1.0,
-                rgba(0, 0, 0, 255),
-            );
-        }
-        batch.fill(atlas, x - 1.0, y + 10.0, 2.0, 1.0, rgba(0, 0, 0, 255));
-        for (i, &w) in ROWS.iter().enumerate().skip(1).take(8) {
-            let row = y + i as f32;
-            batch.fill(
-                atlas,
-                x,
-                row,
-                f32::from(w) - 1.0,
-                1.0,
-                rgba(255, 255, 255, 255),
-            );
-        }
+        draw_arrow(batch, &self.gui.atlas, x, y);
     }
 
     /// The focus highlight, as vanilla's keyboard focus looks: buttons,
@@ -1598,5 +1572,26 @@ mod tests {
         assert!(!field_at(&targets, (50.0, 29.0)));
         assert!(!field_at(&targets, (5.0, 5.0)), "a button is not a field");
         assert!(!field_at(&[], (5.0, 5.0)));
+    }
+}
+
+/// An arrow, outlined, pointing up-left at (x, y) in GUI pixels: the pad's pointer and the touch
+/// Virtual Mouse's cursor.
+pub(super) fn draw_arrow(
+    batch: &mut HudBatch,
+    atlas: &horizon_client::hud::HudAtlas,
+    x: f32,
+    y: f32,
+) {
+    let (x, y) = (x.floor(), y.floor());
+    const ROWS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 4, 2, 1];
+    for (i, &w) in ROWS.iter().enumerate() {
+        let row = y + i as f32;
+        batch.fill(atlas, x - 1.0, row, f32::from(w) + 2.0, 1.0, rgba(0, 0, 0, 255));
+    }
+    batch.fill(atlas, x - 1.0, y + 10.0, 2.0, 1.0, rgba(0, 0, 0, 255));
+    for (i, &w) in ROWS.iter().enumerate().skip(1).take(8) {
+        let row = y + i as f32;
+        batch.fill(atlas, x, row, f32::from(w) - 1.0, 1.0, rgba(255, 255, 255, 255));
     }
 }

@@ -346,10 +346,45 @@ struct SettingsView: View {
                             Text("30").tag(30)
                             Text("60").tag(60)
                             Text("120").tag(120)
+                            Text("Max").tag(260)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 300)
+                    }
+                    Text("Max takes Ferrite's own cap off. The screen still shows at most its own rate (120 on ProMotion iPhones).")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                    Divider().overlay(Theme.hairline)
+                    HStack {
+                        Text("Resolution")
+                        Spacer()
+                        Picker("Resolution", selection: Binding(
+                            get: { settings.resolution_scale ?? 100 },
+                            set: { model.send("set:resolution_scale=\($0)") }
+                        )) {
+                            Text("100%").tag(100)
+                            Text("85%").tag(85)
+                            Text("70%").tag(70)
                         }
                         .pickerStyle(.segmented)
                         .frame(maxWidth: 240)
                     }
+                    Text("The world drawn with fewer pixels, then scaled to the screen. 85% is hard to tell apart on an iPhone and gives the GPU about a quarter less to do.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                    Divider().overlay(Theme.hairline)
+                    Toggle(isOn: Binding(
+                        get: { settings.show_fps ?? false },
+                        set: { model.send("set:show_fps=\($0)") }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Show frame rate")
+                            Text("In a corner of the game: the frames shown, their times, and how many the iPhone could do")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .tint(Theme.accent)
                 }
                 section(title: "Battery") {
                     Toggle(isOn: Binding(

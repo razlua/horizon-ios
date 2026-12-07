@@ -51,6 +51,28 @@ pub const LOOK_EVERY_TICKS: u64 = if PHONE { 5 } else { 20 };
 /// of a world's chunks at 32 load within seconds, faster than one look steps down: on an iPhone
 /// that allows 3.3 GB, with 2.3 GB held at any distance, that ended the game.
 pub const PHONE_START_DISTANCE: i32 = 8;
+/// A phone that allows this much memory or more ([`roomy`]) starts its worlds further out and
+/// climbs sooner: an iPhone 17 Pro allows 6 GB, almost twice the 3.3 GB above.
+const ROOMY: u64 = 5 * 1024 * MIB;
+/// How soon a roomy phone steps up again.
+const ROOMY_STEP_UP_EVERY: Duration = Duration::from_millis(1500);
+
+/// Whether a limit of `limit` bytes leaves a phone room to start further out and climb faster.
+pub fn roomy(limit: u64) -> bool {
+    limit >= ROOMY
+}
+
+/// The render distance a phone's world starts at under a limit of `limit` bytes:
+/// [`PHONE_START_DISTANCE`], 10 from 4 GB, 12 from 5 GB.
+pub fn phone_start_distance(limit: u64) -> i32 {
+    if limit >= ROOMY {
+        12
+    } else if limit >= 4 * 1024 * MIB {
+        10
+    } else {
+        PHONE_START_DISTANCE
+    }
+}
 
 /// What a [`Governor`] step changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +92,8 @@ pub struct Governor {
     changed: Option<Instant>,
     /// A phone's world started low already (`start_low`).
     started: bool,
+    /// A roomy phone: steps up every [`ROOMY_STEP_UP_EVERY`] (`climb_fast`).
+    fast: bool,
 }
 
 impl Governor {
@@ -86,6 +110,11 @@ impl Governor {
         }
         self.cap = Some(start.max(LOWEST_DISTANCE));
         true
+    }
+
+    /// From now on, steps up come every [`ROOMY_STEP_UP_EVERY`] (a phone with room to spare).
+    pub fn climb_fast(&mut self) {
+        self.fast = true;
     }
 
     /// Whether far terrain is off for memory.
@@ -137,18 +166,22 @@ impl Governor {
                     })
                 }
             }
-            Pressure::Room if waited(STEP_UP_EVERY) => match self.cap {
+            Pressure::Room
+                if waited(if self.fast { ROOMY_STEP_UP_EVERY } else { STEP_UP_EVERY }) =>
+            {
+                match self.cap {
                 Some(cap) => {
                     let next = step_up(cap, chosen);
                     self.cap = (next < chosen).then_some(next);
                     Some(Step::Raised(next.min(chosen)))
                 }
-                None if self.far_off => {
-                    self.far_off = false;
-                    Some(Step::FarTerrainBack)
+                    None if self.far_off => {
+                        self.far_off = false;
+                        Some(Step::FarTerrainBack)
+                    }
+                    None => None,
                 }
-                None => None,
-            },
+            }
             _ => None,
         };
         if step.is_some() {
@@ -402,6 +435,24 @@ mod tests {
         assert!(distances.len() < 6, "gets there fast: {distances:?}");
         assert!(g.at_lowest(32, true));
         assert_eq!(g.distance(32), LOWEST_DISTANCE);
+    }
+
+    #[test]
+    fn a_roomy_phone_starts_further_out_and_climbs_sooner() {
+        let gib = 1024 * MIB;
+        assert_eq!(phone_start_distance(3 * gib), PHONE_START_DISTANCE);
+        assert_eq!(phone_start_distance(4 * gib), 10);
+        assert_eq!(phone_start_distance(6 * gib), 12);
+        assert!(!roomy(3 * gib) && roomy(6 * gib));
+        let at = Instant::now();
+        let mut g = Governor::default();
+        assert!(g.start_low(32, 12));
+        g.climb_fast();
+        assert!(g.step(at, Pressure::Room, 32, false).is_some());
+        // Sooner than a phone with less room, never at once.
+        assert_eq!(g.step(at + Duration::from_millis(500), Pressure::Room, 32, false), None);
+        assert!(g.step(at + ROOMY_STEP_UP_EVERY, Pressure::Room, 32, false).is_some());
+        assert!(ROOMY_STEP_UP_EVERY < STEP_UP_EVERY || !PHONE);
     }
 
     #[test]

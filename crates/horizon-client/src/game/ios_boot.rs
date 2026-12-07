@@ -229,6 +229,8 @@ fn launcher_settings() -> serde_json::Value {
         "render_distance": settings.render_distance,
         "max_fps": settings.max_fps,
         "battery": settings.horizon.battery,
+        "resolution_scale": settings.horizon.resolution_scale,
+        "show_fps": settings.horizon.overlay != horizon_client::graphics::Overlay::Off,
         "extras": extras,
     })
 }
@@ -1053,6 +1055,16 @@ impl Boot {
             ("render_distance", Some(n)) => settings.render_distance = n.clamp(2, 64) as i32,
             ("max_fps", Some(n)) => settings.max_fps = n.clamp(10, 260) as u32,
             ("battery", _) => settings.horizon.battery = value == "true",
+            // The world drawn at this share of the screen's pixels, then scaled up: fewer pixels
+            // for the GPU on a phone's dense screen.
+            ("resolution_scale", Some(n)) => settings.horizon.resolution_scale = n.clamp(50, 100) as u32,
+            ("show_fps", _) => {
+                settings.horizon.overlay = if value == "true" {
+                    horizon_client::graphics::Overlay::Fps
+                } else {
+                    horizon_client::graphics::Overlay::Off
+                }
+            }
             ("extra", Some(i)) => {
                 if let Some(&item) = horizon_client::ios_extras::ITEMS.get(i as usize) {
                     horizon_client::ios_extras::cycle(item, false);

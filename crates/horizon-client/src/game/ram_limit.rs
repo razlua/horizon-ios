@@ -28,10 +28,14 @@ impl Game<'_> {
         };
         let has_far = self.settings.horizon.lod_distance > 0;
         // iOS: a world starts at a low distance and climbs while there's room.
-        if cfg!(target_os = "ios") && self.ram_limit.start_low(chosen, ram_limit::PHONE_START_DISTANCE) {
+        // A phone allowed a lot of memory starts further out and climbs sooner.
+        let start = ram_limit::phone_start_distance(limit);
+        if cfg!(target_os = "ios") && self.ram_limit.start_low(chosen, start) {
+            if ram_limit::roomy(limit) {
+                self.ram_limit.climb_fast();
+            }
             log::info!(
-                "Horizon iOS: the world starts at render distance {}, climbing to {chosen} while there's room",
-                ram_limit::PHONE_START_DISTANCE
+                "Horizon iOS: the world starts at render distance {start}, climbing to {chosen} while there's room"
             );
             self.apply_render_distance_in_use();
         }

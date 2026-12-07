@@ -30,10 +30,15 @@ impl FrameGraph {
         let avg = |f: fn(&(f32, f32, f32)) -> f32| self.frames.iter().map(f).sum::<f32>() / n;
         let (frame, cpu, gpu) = (avg(|f| f.0), avg(|f| f.1), avg(|f| f.2));
         let worst = self.frames.iter().map(|f| f.0).fold(0.0f32, f32::max);
+        // What the frames shown cost: the slower of the CPU's and the GPU's work, without the
+        // wait for the display. A phone shows at most its screen's rate (vsync is the only
+        // presentation iOS has), so this says how far past it the game could go.
+        let work = cpu.max(gpu);
         let lines = [
             format!("{:.0} fps", 1000.0 / frame.max(0.001)),
             format!("frame {frame:.1} ms  max {worst:.1}"),
             format!("cpu {cpu:.1}  gpu {gpu:.1} ms"),
+            format!("could do {:.0} fps", 1000.0 / work.max(0.001)),
         ];
         let width = 120.0f32.max(
             lines
