@@ -194,8 +194,10 @@ pub fn text_height(multiline: Option<(Option<i32>, Option<i32>)>) -> f32 {
     }
 }
 
-/// `InputControlHandlers`: the control for input `i`.
-fn input(font: &Font, i: usize, control: &Control) -> Element {
+/// `InputControlHandlers`: the control for input `i`. A label wider than `room` (the screen, less
+/// a margin) goes on as many lines as it needs, as a message's does, instead of running off a
+/// phone's screen; a label that fits is laid out as before.
+fn input(font: &Font, i: usize, control: &Control, room: f32) -> Element {
     match control {
         Control::Text {
             width,
@@ -223,26 +225,52 @@ fn input(font: &Font, i: usize, control: &Control) -> Element {
             for span in &mut shown.spans {
                 span.style.click = None;
             }
+            let lines = if font.width_text(label) > room {
+                font.split_lines(&shown, room)
+                    .into_iter()
+                    .map(|(line, _)| line)
+                    .collect()
+            } else {
+                vec![shown]
+            };
+            let label_w = lines.iter().map(|l| font.width_text(l)).fold(0.0, f32::max);
+            let label_h = 9.0 * lines.len().max(1) as f32;
+            let mut parts: Vec<Part> = lines
+                .into_iter()
+                .enumerate()
+                .map(|(n, line)| Part::Line(line, 0.0, 9.0 * n as f32))
+                .collect();
+            parts.push(Part::Field {
+                input: i,
+                rect: [0.0, label_h + 4.0, w, h],
+            });
             Element {
-                w: w.max(font.width_text(label)),
-                h: 9.0 + 4.0 + h,
-                parts: vec![
-                    Part::Line(shown, 0.0, 0.0),
-                    Part::Field {
-                        input: i,
-                        rect: [0.0, 13.0, w, h],
-                    },
-                ],
+                w: w.max(label_w),
+                h: label_h + 4.0 + h,
+                parts,
             }
         }
         Control::Boolean { label, .. } => {
             let w = BOX + 4.0 + font.width_text(label);
+            if w <= room {
+                return Element {
+                    w,
+                    h: BOX,
+                    parts: vec![Part::Check {
+                        input: i,
+                        rect: [0.0, 0.0, w, BOX],
+                    }],
+                };
+            }
+            // Wrapped beside the box (`game/dialogs.rs` draws the lines).
+            let lines = font.split_lines(label, room - BOX - 4.0).len().max(1);
+            let h = BOX.max(9.0 * lines as f32 + 8.0);
             Element {
-                w,
-                h: BOX,
+                w: room,
+                h,
                 parts: vec![Part::Check {
                     input: i,
-                    rect: [0.0, 0.0, w, BOX],
+                    rect: [0.0, 0.0, room, h],
                 }],
             }
         }
@@ -349,7 +377,7 @@ impl Layout {
                 .inputs
                 .iter()
                 .enumerate()
-                .map(|(i, input_)| input(font, i, &input_.control)),
+                .map(|(i, input_)| input(font, i, &input_.control, (w - 20.0).max(BOX + 40.0))),
         );
         let buttons = dialog.buttons();
         let (listed, footer_buttons, footer_h) = match &dialog.kind {
@@ -457,10 +485,10 @@ pub fn waiting_button(ticks: u32) -> (Text, bool, bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn message_hit_testing_respects_sprite_advances_and_glyph_bounds() {
-        use crate::{component, hud::Rect, text::ClickEvent};
-        let font = Font::load(
+    /// A font with no resources behind it.
+    fn test_font() -> Font {
+        use crate::hud::Rect;
+        Font::load(
             std::path::Path::new("/nonexistent-horizon-dialog-test-resources"),
             &std::collections::HashMap::new(),
             &[],
@@ -474,7 +502,51 @@ mod tests {
                 w: 1,
                 h: 1,
             },
-        );
+        )
+    }
+
+    #[test]
+    fn a_label_wider_than_the_screen_wraps_and_one_that_fits_does_not() {
+        let font = test_font();
+        let long = Text::literal("Accept the rules of this server ".repeat(12).trim_end());
+        assert!(font.width_text(&long) > 300.0, "{}", font.width_text(&long));
+        let check = |label: &Text| Control::Boolean {
+            label: label.clone(),
+            initial: false,
+            on_true: "true".into(),
+            on_false: "false".into(),
+        };
+        // A checkbox that fits keeps its one line.
+        let fits = input(&font, 0, &check(&Text::literal("Agree")), 300.0);
+        assert_eq!(fits.h, BOX);
+        assert!(fits.w < 300.0);
+        // One wider than the room is as wide as the room, and taller.
+        let wrapped = input(&font, 0, &check(&long), 300.0);
+        assert_eq!(wrapped.w, 300.0);
+        assert!(wrapped.h > BOX);
+        assert_eq!(wrapped.parts, [Part::Check { input: 0, rect: [0.0, 0.0, 300.0, wrapped.h] }]);
+        // A text box's label: on as many lines as it needs, the box under the last.
+        let field = |label: &Text| Control::Text {
+            width: 200,
+            label: label.clone(),
+            label_visible: true,
+            initial: String::new(),
+            max_length: 32,
+            multiline: None,
+        };
+        let short = input(&font, 1, &field(&Text::literal("Name")), 300.0);
+        assert_eq!(short.h, 9.0 + 4.0 + 20.0);
+        let tall = input(&font, 1, &field(&long), 300.0);
+        let lines = tall.parts.iter().filter(|p| matches!(p, Part::Line(..))).count();
+        assert!(lines > 1);
+        assert!(tall.w <= 300.0);
+        assert_eq!(tall.h, 9.0 * lines as f32 + 4.0 + 20.0);
+    }
+
+    #[test]
+    fn message_hit_testing_respects_sprite_advances_and_glyph_bounds() {
+        use crate::{component, text::ClickEvent};
+        let font = test_font();
         let text = component::to_text(
             &serde_json::json!([
                 {"object": "atlas", "sprite": "minecraft:item/potion"},

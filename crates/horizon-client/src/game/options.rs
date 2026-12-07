@@ -492,7 +492,8 @@ impl Game<'_> {
                 s.file.int("maxAnisotropyBit"),
             );
             r.set_world_post(
-                s.horizon.resolution_scale as f32 / 100.0,
+                // Heat Guard may hold the world's resolution below the player's for now.
+                self.heat.scale(s.horizon.resolution_scale) as f32 / 100.0,
                 s.horizon.fxaa,
                 s.horizon.taa,
                 s.horizon.upscaling.ratio(),
@@ -607,6 +608,8 @@ impl Game<'_> {
             has_overlay: false,
         };
         let limit = framerate_limit(self.settings.max_fps as i32, context);
+        // Heat Guard: a hot phone draws fewer frames for now.
+        let limit = self.heat.fps_cap().map_or(limit, |cap| limit.min(cap));
         let limit = self
             .settings
             .horizon

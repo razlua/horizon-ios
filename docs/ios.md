@@ -63,19 +63,43 @@ The game folder is the app's Documents, visible in the Files app: `saves/`, `opt
 
 A small Esc button at the top centre does what Escape does, in the world and in every screen.
 
+Extra Settings (Ferrite) change the fingers:
+
+- **Movement: D-pad** puts Bedrock's fixed D-pad in the stick's area: forward, back, left,
+  right, and the forward diagonals while forward is held. Forward tapped twice sprints.
+- **Auto Sprint** sprints with the stick pushed to its edge, forward (else only past the edge).
+- **Button Lock**: only Hit and Use turn the view when their finger slides; the other buttons
+  hold still.
+- **Gyro Aim** (Low, Medium, High): turning the phone turns the view, one to one at Low
+  (Core Motion, `horizon-threads/src/ios_sensors.rs`).
+- **Scroll Speed**: how far a swipe scrolls a menu.
+- **Virtual Mouse**: a cursor you slide in menus, as on a trackpad.
+
 **Edit HUD** (the title's button in Quit Game's place) moves, adds, removes and resizes the
 buttons (`game/touch_editor.rs`). Besides the controller's actions there are keyboard ones: F1,
 F2, F3, the F3 combinations (B, G, H, N, T, F4) and `/`, pressed through `horizon-ctl key`'s
 path. The layout is kept in `touch-controls.json` in the game folder; Reset puts the defaults
-back.
+back. Copy puts the layout on the clipboard as a code (`FERRITE-HUD1:` and base64), to share;
+Paste takes one from the clipboard, even inside a longer message.
 
-A controller paired with the phone is not read yet (gilrs has no iOS backend).
+Controllers (Xbox, PlayStation, MFi, Switch Pro), keyboards and mice are read through Apple's
+GameController framework (`horizon-threads/src/ios_gamecontroller.rs`).
+
+## Heat and Game Mode
+
+**Heat Guard** (Extra Settings, on by default, `game/heat.rs`) reads iOS's thermal state every
+two seconds. At "serious" the frame rate is capped at 60, the world's resolution drops to 80%
+of the player's and the render distance to 8; at "critical", 30 fps, 65% and 6. A step comes
+back after 45 seconds cooler. Nothing is saved: the player's settings stay as they are.
+
+The Info.plist says Ferrite is a game that supports Game Mode (`LSSupportsGameMode`, and the
+older `GCSupportsGameMode` it replaced), which iOS turns on for games in full screen, sideloaded
+ones too.
 
 ## What does not work
 
-- Native Rust mods and the launcher's pages (instances, servers, mod browser).
-- The system clipboard: text copied in the game pastes in the game only.
-- Hardware controllers, the narrator.
+- Native Rust mods other than the ones built into the app, and the desktop launcher's mod
+  browser.
 
 ## Checking it compiles without a Mac
 

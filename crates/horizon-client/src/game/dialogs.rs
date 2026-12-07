@@ -580,14 +580,29 @@ impl Game<'_> {
                         widgets::Narratable::checkbox(label.plain(), on, rect, true).hovered(hover)
                     });
                     batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
-                    batch.text_styled(
-                        atlas,
-                        label,
-                        x + BOX + 4.0,
-                        y + 4.0,
-                        rgba(224, 224, 224, 255),
-                        true,
-                    );
+                    if ch > BOX {
+                        // Wider than the screen: wrapped beside the box (dialog_screen.rs).
+                        let lines = atlas.font.split_lines(label, cw - BOX - 4.0);
+                        for (n, (line, _)) in lines.iter().enumerate() {
+                            batch.text_styled(
+                                atlas,
+                                line,
+                                x + BOX + 4.0,
+                                y + 4.0 + 9.0 * n as f32,
+                                rgba(224, 224, 224, 255),
+                                true,
+                            );
+                        }
+                    } else {
+                        batch.text_styled(
+                            atlas,
+                            label,
+                            x + BOX + 4.0,
+                            y + 4.0,
+                            rgba(224, 224, 224, 255),
+                            true,
+                        );
+                    }
                 }
                 Part::Cycle { input, rect } => {
                     let [x, y, cw, ch] = rect;

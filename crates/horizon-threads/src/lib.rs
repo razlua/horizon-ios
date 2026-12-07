@@ -17,6 +17,8 @@ pub mod ios_launcher;
 #[cfg(target_os = "ios")]
 pub mod ios_pasteboard;
 #[cfg(target_os = "ios")]
+pub mod ios_sensors;
+#[cfg(target_os = "ios")]
 pub mod ios_url;
 pub mod capped;
 pub mod heap_census;

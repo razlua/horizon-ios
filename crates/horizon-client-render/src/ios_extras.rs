@@ -15,6 +15,12 @@ static SPEED_TRADE: AtomicBool = AtomicBool::new(true);
 static SPEED_RATE: AtomicU32 = AtomicU32::new(10);
 static SPEED_TOGGLE: AtomicBool = AtomicBool::new(false);
 static VIRTUAL_MOUSE: AtomicBool = AtomicBool::new(false);
+static HEAT_GUARD: AtomicBool = AtomicBool::new(true);
+static AUTO_SPRINT: AtomicBool = AtomicBool::new(false);
+static BUTTON_LOCK: AtomicBool = AtomicBool::new(false);
+static DPAD: AtomicBool = AtomicBool::new(false);
+static SCROLL_SPEED: AtomicU32 = AtomicU32::new(100);
+static GYRO: AtomicU32 = AtomicU32::new(0);
 
 /// The page's settings, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,23 +42,46 @@ pub enum Item {
     SpeedTradeMode,
     /// In menus a finger moves a cursor, as on a trackpad, instead of tapping where it lands.
     VirtualMouse,
+    /// When the phone runs hot, the frame rate, the world's resolution and the render distance
+    /// step down until it cools.
+    HeatGuard,
+    /// The move stick pushed to its edge, forward, sprints (else only past the edge).
+    AutoSprint,
+    /// Only Hit and Use turn the view when their finger slides; the other buttons hold still.
+    ButtonLock,
+    /// Moving with the floating stick, or with a fixed D-pad (Bedrock's classic controls).
+    Movement,
+    /// How far a swipe scrolls a menu.
+    ScrollSpeed,
+    /// Turning the phone turns the view (the gyroscope), off or at one of three speeds.
+    GyroAim,
 }
 
-pub const ITEMS: [Item; 8] = [
+pub const ITEMS: [Item; 14] = [
     Item::SafeArea,
     Item::Opacity,
     Item::LookSpeed,
+    Item::Movement,
+    Item::AutoSprint,
+    Item::ButtonLock,
+    Item::GyroAim,
+    Item::VirtualMouse,
+    Item::ScrollSpeed,
     Item::KeepAwake,
+    Item::HeatGuard,
     Item::SpeedTrade,
     Item::SpeedTradeRate,
     Item::SpeedTradeMode,
-    Item::VirtualMouse,
 ];
 
 const OPACITIES: [u32; 5] = [100, 75, 50, 35, 20];
 const LOOK_SPEEDS: [u32; 7] = [50, 75, 100, 125, 150, 200, 300];
 /// Speed Trade's trades a second: Normal, Fast, Instant (every game tick).
 const SPEED_RATES: [u32; 3] = [4, 10, 20];
+/// Scroll Speed, in percent of a finger's travel: Slow, Normal, Fast, Faster.
+const SCROLL_SPEEDS: [u32; 4] = [60, 100, 160, 250];
+/// Gyro Aim: Off, Low, Medium, High.
+const GYRO_LEVELS: [u32; 4] = [0, 1, 2, 3];
 
 fn load() {
     LOADED.call_once(|| {
@@ -85,6 +114,20 @@ fn load() {
                 }
                 "speedTradeMode" => SPEED_TOGGLE.store(value == "toggle", Relaxed),
                 "virtualMouse" => VIRTUAL_MOUSE.store(value == "true", Relaxed),
+                "heatGuard" => HEAT_GUARD.store(value != "false", Relaxed),
+                "autoSprint" => AUTO_SPRINT.store(value == "true", Relaxed),
+                "buttonLock" => BUTTON_LOCK.store(value == "true", Relaxed),
+                "movement" => DPAD.store(value == "dpad", Relaxed),
+                "scrollSpeed" => {
+                    if let Some(v) = number().filter(|v| SCROLL_SPEEDS.contains(v)) {
+                        SCROLL_SPEED.store(v, Relaxed);
+                    }
+                }
+                "gyroAim" => {
+                    if let Some(v) = number().filter(|v| GYRO_LEVELS.contains(v)) {
+                        GYRO.store(v, Relaxed);
+                    }
+                }
                 _ => {}
             }
         }
@@ -93,7 +136,7 @@ fn load() {
 
 fn save() {
     let text = format!(
-        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\nvirtualMouse:{}\n",
+        "safeArea:{}\nbuttonOpacity:{}\nlookSpeed:{}\nkeepScreenOn:{}\nspeedTrade:{}\nspeedTradeRate:{}\nspeedTradeMode:{}\nvirtualMouse:{}\nheatGuard:{}\nautoSprint:{}\nbuttonLock:{}\nmovement:{}\nscrollSpeed:{}\ngyroAim:{}\n",
         SAFE_AREA.load(Relaxed),
         OPACITY.load(Relaxed),
         LOOK_SPEED.load(Relaxed),
@@ -102,6 +145,12 @@ fn save() {
         SPEED_RATE.load(Relaxed),
         if SPEED_TOGGLE.load(Relaxed) { "toggle" } else { "hold" },
         VIRTUAL_MOUSE.load(Relaxed),
+        HEAT_GUARD.load(Relaxed),
+        AUTO_SPRINT.load(Relaxed),
+        BUTTON_LOCK.load(Relaxed),
+        if DPAD.load(Relaxed) { "dpad" } else { "stick" },
+        SCROLL_SPEED.load(Relaxed),
+        GYRO.load(Relaxed),
     );
     if let Err(e) = std::fs::write(FILE, text) {
         log::warn!("Horizon: {FILE} could not be saved: {e}");
@@ -156,6 +205,65 @@ pub fn virtual_mouse() -> bool {
     VIRTUAL_MOUSE.load(Relaxed)
 }
 
+/// Whether the quality steps down while the phone runs hot.
+pub fn heat_guard() -> bool {
+    load();
+    HEAT_GUARD.load(Relaxed)
+}
+
+/// Whether the move stick sprints when pushed to its edge, forward.
+pub fn auto_sprint() -> bool {
+    load();
+    AUTO_SPRINT.load(Relaxed)
+}
+
+/// Whether only Hit and Use turn the view when their finger slides.
+pub fn button_lock() -> bool {
+    load();
+    BUTTON_LOCK.load(Relaxed)
+}
+
+/// Whether the player moves with the D-pad instead of the floating stick.
+pub fn dpad() -> bool {
+    load();
+    DPAD.load(Relaxed)
+}
+
+/// How far a swipe scrolls a menu, against the default.
+pub fn scroll_speed() -> f32 {
+    load();
+    SCROLL_SPEED.load(Relaxed) as f32 / 100.0
+}
+
+/// Gyro Aim's speed: 0 is off; else how many degrees the view turns for each the phone does.
+pub fn gyro_aim() -> f32 {
+    load();
+    match GYRO.load(Relaxed) {
+        1 => 1.0,
+        2 => 2.0,
+        3 => 3.5,
+        _ => 0.0,
+    }
+}
+
+fn scroll_name(speed: u32) -> &'static str {
+    match speed {
+        0..=79 => "Slow",
+        80..=129 => "Normal",
+        130..=199 => "Fast",
+        _ => "Faster",
+    }
+}
+
+fn gyro_name(level: u32) -> &'static str {
+    match level {
+        1 => "Low",
+        2 => "Medium",
+        3 => "High",
+        _ => "OFF",
+    }
+}
+
 fn rate_name(rate: u32) -> &'static str {
     match rate {
         0..=5 => "Normal",
@@ -186,6 +294,15 @@ pub fn label(item: Item) -> String {
             if SPEED_TOGGLE.load(Relaxed) { "Tap on/off" } else { "Hold" }
         ),
         Item::VirtualMouse => format!("Virtual Mouse: {}", on_off(VIRTUAL_MOUSE.load(Relaxed))),
+        Item::HeatGuard => format!("Heat Guard: {}", on_off(HEAT_GUARD.load(Relaxed))),
+        Item::AutoSprint => format!("Auto Sprint: {}", on_off(AUTO_SPRINT.load(Relaxed))),
+        Item::ButtonLock => format!("Button Lock: {}", on_off(BUTTON_LOCK.load(Relaxed))),
+        Item::Movement => format!(
+            "Movement: {}",
+            if DPAD.load(Relaxed) { "D-pad" } else { "Stick" }
+        ),
+        Item::ScrollSpeed => format!("Scroll Speed: {}", scroll_name(SCROLL_SPEED.load(Relaxed))),
+        Item::GyroAim => format!("Gyro Aim: {}", gyro_name(GYRO.load(Relaxed))),
     }
 }
 
@@ -200,6 +317,12 @@ pub fn help(item: Item) -> &'static str {
         Item::SpeedTradeRate => "How fast Speed Trade trades.",
         Item::SpeedTradeMode => "Hold the button, or tap on/off.",
         Item::VirtualMouse => "A cursor you drag in menus.",
+        Item::HeatGuard => "Eases off when the phone runs hot.",
+        Item::AutoSprint => "Sprint with the stick pushed full.",
+        Item::ButtonLock => "Only Hit and Use turn the view.",
+        Item::Movement => "Floating stick or Bedrock D-pad.",
+        Item::ScrollSpeed => "How far a swipe scrolls menus.",
+        Item::GyroAim => "Tilt the phone to aim.",
     }
 }
 
@@ -235,6 +358,22 @@ pub fn cycle(item: Item, back: bool) {
         Item::VirtualMouse => {
             VIRTUAL_MOUSE.fetch_xor(true, Relaxed);
         }
+        Item::HeatGuard => {
+            HEAT_GUARD.fetch_xor(true, Relaxed);
+        }
+        Item::AutoSprint => {
+            AUTO_SPRINT.fetch_xor(true, Relaxed);
+        }
+        Item::ButtonLock => {
+            BUTTON_LOCK.fetch_xor(true, Relaxed);
+        }
+        Item::Movement => {
+            DPAD.fetch_xor(true, Relaxed);
+        }
+        Item::ScrollSpeed => {
+            SCROLL_SPEED.store(next(&SCROLL_SPEEDS, SCROLL_SPEED.load(Relaxed), back), Relaxed)
+        }
+        Item::GyroAim => GYRO.store(next(&GYRO_LEVELS, GYRO.load(Relaxed), back), Relaxed),
     }
     save();
 }
@@ -252,6 +391,9 @@ mod tests {
         // An unknown value starts from the first.
         assert_eq!(next(&LOOK_SPEEDS, 7, false), 75);
         assert_eq!(next(&SPEED_RATES, 20, false), 4);
+        assert_eq!(next(&SCROLL_SPEEDS, 100, false), 160);
+        assert_eq!(next(&GYRO_LEVELS, 3, false), 0);
+        assert_eq!(next(&GYRO_LEVELS, 0, true), 3);
     }
 
     #[test]
@@ -264,5 +406,14 @@ mod tests {
         assert_eq!(rate_name(4), "Normal");
         assert_eq!(rate_name(10), "Fast");
         assert_eq!(rate_name(20), "Instant");
+        for speed in SCROLL_SPEEDS {
+            assert_ne!(scroll_name(speed), "", "{speed}");
+        }
+        assert_eq!(scroll_name(100), "Normal");
+        assert_eq!(gyro_name(0), "OFF");
+        assert_eq!(gyro_name(2), "Medium");
+        // Every label differs, so the launcher can tell them apart.
+        let names: std::collections::HashSet<_> = SCROLL_SPEEDS.map(scroll_name).into();
+        assert_eq!(names.len(), SCROLL_SPEEDS.len());
     }
 }

@@ -2991,15 +2991,21 @@ impl OptionsUi {
                     list: false,
                     row: 0,
                 });
-                // Each setting with a line on what it does under it, in two columns: a phone's
-                // screen is short.
+                // Each setting with a line on what it does under it, in columns: three where the
+                // screen is wide enough (a phone held sideways), else two. A phone's screen is
+                // short: where the lines of help don't fit, the buttons go without them.
                 let items = crate::ios_extras::ITEMS;
-                let rows = items.len().div_ceil(2);
-                let first = (33.0 + 8.0f32).min(h - 33.0 - ui::FOOT_LIFT - rows as f32 * 36.0);
                 const COLUMN: f32 = 190.0;
+                let columns = if w >= 3.0 * (COLUMN + 6.0) + 8.0 { 3 } else { 2 };
+                let rows = items.len().div_ceil(columns);
+                let room = h - 33.0 - ui::FOOT_LIFT - 41.0;
+                let pitch = (room / rows as f32).clamp(22.0, 36.0);
+                let helps = pitch >= 32.0;
+                let first = (33.0 + 8.0f32).min(h - 33.0 - ui::FOOT_LIFT - rows as f32 * pitch);
+                let left = cx - (columns as f32 * (COLUMN + 6.0) - 6.0) / 2.0;
                 for (i, item) in items.into_iter().enumerate() {
-                    let x = cx - COLUMN - 3.0 + (i % 2) as f32 * (COLUMN + 6.0);
-                    let y = first + (i / 2) as f32 * 36.0;
+                    let x = left + (i % columns) as f32 * (COLUMN + 6.0);
+                    let y = first + (i / columns) as f32 * pitch;
                     out.push(button(
                         x,
                         y,
@@ -3007,6 +3013,9 @@ impl OptionsUi {
                         Text::literal(crate::ios_extras::label(item)),
                         Act::IosExtra(item),
                     ));
+                    if !helps {
+                        continue;
+                    }
                     out.push(Widget {
                         x,
                         y: y + 22.0,

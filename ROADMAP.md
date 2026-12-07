@@ -47,6 +47,13 @@ redstone, multiplayer and so on) comes from upstream.
       on Edit HUD buttons.
 - [x] Native mods: the registry's mods that work on this port's Horizon are built into the app,
       off until each player turns them on, with Edit HUD buttons for their keys.
+- [x] Game controllers, keyboards and mice, read through Apple's GameController framework.
+- [x] Virtual Mouse, a frame rate cap that can be off, the world's resolution, and worlds that
+      start further out on roomy phones.
+- [x] A D-pad option, Auto Sprint, Button Lock, Gyro Aim, Scroll Speed, and layout codes to
+      share Edit HUD layouts.
+- [x] Heat Guard: lower settings for now while the phone runs hot. Game Mode on iOS 18.
+- [x] A narrator, with text-to-speech through `AVSpeechSynthesizer`.
 
 ## Next
 
@@ -55,11 +62,9 @@ redstone, multiplayer and so on) comes from upstream.
 
 ## Later
 
-- [ ] iPad: pointer and keyboard support, and Split View sizes. The maintainer doesn't own an
-      iPad and can't test this. If you'd like to volunteer, DM `4rnz` on Discord.
-- [ ] Game controllers, read through Apple's GameController framework. `gilrs` has no iOS
-      backend, and the virtual pad already takes their input.
-- [ ] A narrator, with text-to-speech through `AVSpeechSynthesizer`.
+- [ ] iPad: Split View and Stage Manager sizes (the pointer, keyboard and mouse wheel work). The
+      maintainer doesn't own an iPad and can't test this. If you'd like to volunteer, DM `4rnz`
+      on Discord.
 
 ## Not planned
 

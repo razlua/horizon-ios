@@ -1,7 +1,8 @@
 //! Edit HUD (the iOS build's title, in Quit Game's place): the player moves, adds, removes and
 //! resizes the touch buttons (touch.rs), moves and resizes the move stick's area, moves the Esc
 //! button, and keeps up to three layouts. They are kept in
-//! `touch-controls.json` in the game folder.
+//! `touch-controls.json` in the game folder. Copy puts the layout on the clipboard as a code to
+//! share; Paste takes one from it.
 //!
 //! The logic is plain data in and out, as in touch.rs: `Editor::touch` takes a finger in window
 //! pixels and says when the player is done.
@@ -18,19 +19,34 @@ pub(super) enum Tool {
     Bigger,
     /// The next of the saved layouts.
     Layout,
+    /// The layout on the clipboard, as a code to share.
+    Copy,
+    /// A layout code from the clipboard in place of the layout.
+    Paste,
     Reset,
     Done,
 }
 
-pub(super) const TOOLS: [(Tool, &str); 7] = [
+pub(super) const TOOLS: [(Tool, &str); 9] = [
     (Tool::Add, "Add"),
     (Tool::Remove, "Remove"),
     (Tool::Smaller, "Smaller"),
     (Tool::Bigger, "Bigger"),
     (Tool::Layout, "Layout"),
+    (Tool::Copy, "Copy"),
+    (Tool::Paste, "Paste"),
     (Tool::Reset, "Reset"),
     (Tool::Done, "Done"),
 ];
+
+/// What the editor asks of the game, which holds the clipboard.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Request {
+    /// Put this layout code on the clipboard.
+    Copy(String),
+    /// Read a layout code from the clipboard, for `Editor::paste`.
+    Paste,
+}
 
 /// What is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +58,8 @@ pub(super) enum Sel {
 
 /// A button's size for one just added, a share of the screen's short side.
 const NEW_SIZE: f32 = 0.11;
-const MIN_SIZE: f32 = 0.06;
-const MAX_SIZE: f32 = 0.30;
+const MIN_SIZE: f32 = 0.04;
+const MAX_SIZE: f32 = 0.45;
 
 fn inside([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
@@ -129,6 +145,10 @@ pub(super) struct Editor {
     /// The finger moving the selection, and where it holds it (from the button's centre, or the
     /// stick area's corner).
     drag: Option<(u64, [f32; 2])>,
+    /// Copy or Paste was tapped: the game does it.
+    pub request: Option<Request>,
+    /// A line in place of the help, until the next tap (what Copy or Paste did).
+    pub note: Option<&'static str>,
 }
 
 impl Editor {
@@ -140,6 +160,20 @@ impl Editor {
             selected: None,
             picking: false,
             drag: None,
+            request: None,
+            note: None,
+        }
+    }
+
+    /// What Paste read from the clipboard: a layout in place of the one shown, or nothing.
+    pub(super) fn paste(&mut self, layout: Option<HudLayout>) {
+        match layout {
+            Some(layout) => {
+                *self.current_mut() = layout;
+                self.selected = None;
+                self.note = Some("Layout pasted: Done keeps it");
+            }
+            None => self.note = Some("No layout code on the clipboard"),
         }
     }
 
@@ -163,7 +197,10 @@ impl Editor {
         defaults: &HudLayout,
     ) -> Option<(Vec<HudLayout>, usize)> {
         match phase {
-            TouchPhase::Started => return self.press(id, at, size, defaults),
+            TouchPhase::Started => {
+                self.note = None;
+                return self.press(id, at, size, defaults);
+            }
             TouchPhase::Moved => {
                 if let (Some((finger, offset)), Some(sel)) = (self.drag, self.selected)
                     && finger == id
@@ -323,6 +360,10 @@ impl Editor {
                 self.active = (self.active + 1) % self.layouts.len().max(1);
                 self.selected = None;
             }
+            Tool::Copy => {
+                self.request = Some(Request::Copy(super::touch::layout_code(self.current())));
+            }
+            Tool::Paste => self.request = Some(Request::Paste),
             Tool::Reset => {
                 *layout = defaults.clone();
                 self.selected = None;
@@ -467,6 +508,10 @@ mod tests {
             e.touch(1, TouchPhase::Started, tool(Tool::Smaller), SIZE, &defaults);
         }
         assert!((e.current().buttons[1].size - MIN_SIZE).abs() < 1e-6);
+        for _ in 0..30 {
+            e.touch(1, TouchPhase::Started, tool(Tool::Bigger), SIZE, &defaults);
+        }
+        assert!((e.current().buttons[1].size - MAX_SIZE).abs() < 1e-6);
         e.touch(1, TouchPhase::Started, tool(Tool::Remove), SIZE, &defaults);
         assert_eq!(e.current().buttons.len(), 1);
         assert_eq!(e.selected, None);
@@ -516,6 +561,34 @@ mod tests {
         e.touch(2, TouchPhase::Ended, add, SIZE, &d);
         let r = e.current().buttons[0].rect(SIZE);
         assert!(r[1] >= toolbar_bottom(SIZE), "{r:?}");
+    }
+
+    #[test]
+    fn copy_and_paste_carry_a_layout_through_a_code() {
+        let defaults = layout(vec![button("jump", 0.9, 0.9)]);
+        let mut e = Editor::new(slots(&[], &defaults), 0);
+        e.current_mut().buttons.push(button("hit", 0.25, 0.4));
+        e.current_mut().stick = [0.1, 0.2, 0.3, 0.5];
+        e.touch(1, TouchPhase::Started, tool(Tool::Copy), SIZE, &defaults);
+        let Some(Request::Copy(code)) = e.request.take() else {
+            panic!("Copy asked for nothing");
+        };
+        // Pasted in a message, on another layout.
+        let message = format!("try my hud {code} it's good");
+        let pasted = super::super::touch::parse_layout_code(&message, &defaults);
+        e.touch(1, TouchPhase::Started, tool(Tool::Layout), SIZE, &defaults);
+        assert_eq!(e.current(), &defaults);
+        e.touch(1, TouchPhase::Started, tool(Tool::Paste), SIZE, &defaults);
+        assert_eq!(e.request.take(), Some(Request::Paste));
+        e.paste(pasted);
+        assert_eq!(e.note, Some("Layout pasted: Done keeps it"));
+        assert_eq!(e.layouts[1], e.layouts[0]);
+        // Nothing to paste: the layout stays, and says so until the next tap.
+        e.paste(super::super::touch::parse_layout_code("hello", &defaults));
+        assert_eq!(e.note, Some("No layout code on the clipboard"));
+        assert_eq!(e.layouts[1], e.layouts[0]);
+        e.touch(1, TouchPhase::Started, [SIZE[0] - 5.0, SIZE[1] - 5.0], SIZE, &defaults);
+        assert_eq!(e.note, None);
     }
 
     #[test]

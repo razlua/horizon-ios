@@ -5,9 +5,11 @@
 //!   where it lands. A quick vertical swipe scrolls. A sideways drag, or a drag after holding
 //!   still for a moment, is a left button drag (sliders, scroll bars). A second finger tapped
 //!   while the first rests is a right click at the first finger.
-//! - **In the world** the left of the screen is a floating move stick, the buttons are the
-//!   controller's (pad.rs merges them as one more pad), and a finger anywhere else turns the view
-//!   like a grabbed mouse. A finger on a button turns the view too, so mining follows the thumb.
+//! - **In the world** the left of the screen is a floating move stick (or, with Extra Settings'
+//!   Movement on D-pad, Bedrock's fixed D-pad), the buttons are the controller's (pad.rs merges
+//!   them as one more pad), and a finger anywhere else turns the view like a grabbed mouse. A
+//!   finger on a button turns the view too, so mining follows the thumb (with Button Lock, only
+//!   on Hit and Use). With Gyro Aim, turning the phone turns the view as well.
 //!
 //! The logic here is plain data in and out (`Controls::touch` returns what the game should do),
 //! so it is tested without a window.
@@ -32,6 +34,13 @@ const SPRINT_AT: f32 = 1.6;
 const POINTER_SPEED: f64 = 1.6;
 /// Virtual Mouse: a finger held still this long, then moved, drags with the button down.
 const POINTER_HOLD: Duration = Duration::from_millis(400);
+/// Auto Sprint: the stick pushed this far (its edge), mostly forward, sprints.
+const AUTO_SPRINT_AT: f32 = 0.95;
+/// D-pad: forward tapped again this soon after it was let go sprints (Bedrock's double tap).
+const DOUBLE_TAP: Duration = Duration::from_millis(300);
+/// Gyro Aim: grabbed-mouse counts per radian the phone turns, at its Low speed. The game turns
+/// 0.15 degrees a count at the default mouse sensitivity, so the view follows the phone one to one.
+const GYRO_COUNTS: f64 = 180.0 / std::f64::consts::PI / 0.15;
 
 /// What a button on the glass does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,7 +219,7 @@ fn parse_buttons(value: &serde_json::Value) -> Vec<Placed> {
                         id: id.to_owned(),
                         x: n("x")?.clamp(0.0, 1.0),
                         y: n("y")?.clamp(0.0, 1.0),
-                        size: n("size")?.clamp(0.04, 0.4),
+                        size: n("size")?.clamp(0.03, 0.5),
                     })
                 })
                 .collect()
@@ -286,6 +295,47 @@ fn save_layouts(file: &HudFile) {
     if let Err(e) = std::fs::write(LAYOUT_FILE, text) {
         log::warn!("Horizon: the touch layout could not be saved: {e}");
     }
+}
+
+/// What starts a layout code (Edit HUD's Copy and Paste), so one is found in a pasted message.
+const CODE_PREFIX: &str = "FERRITE-HUD1:";
+
+/// A layout as a code to share: the prefix, then its JSON in base64.
+pub(super) fn layout_code(layout: &HudLayout) -> String {
+    let json = serde_json::json!({
+        "buttons": layout.buttons.iter().map(|b| serde_json::json!({
+            "id": b.id, "x": b.x, "y": b.y, "size": b.size,
+        })).collect::<Vec<_>>(),
+        "stick": layout.stick,
+        "esc": layout.esc,
+        "esc_scale": layout.esc_scale,
+    });
+    format!("{CODE_PREFIX}{}", horizon_client::lan::base64(json.to_string().as_bytes()))
+}
+
+/// The layout in a code, wherever it sits in `text` (a message it was pasted with): `None`
+/// when there is none, or it isn't a layout.
+pub(super) fn parse_layout_code(text: &str, defaults: &HudLayout) -> Option<HudLayout> {
+    let start = text.find(CODE_PREFIX)? + CODE_PREFIX.len();
+    let code: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+        .collect();
+    let bytes = horizon_client::skins::base64_decode(&code)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    value.get("buttons")?.as_array()?;
+    parse_layout(&value, defaults)
+}
+
+/// Extra Settings that change what the fingers do, set by the game before each touch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TouchPrefs {
+    /// Auto Sprint: the stick pushed to its edge, forward, sprints.
+    pub auto_sprint: bool,
+    /// Button Lock: only Hit and Use turn the view as their finger slides.
+    pub button_lock: bool,
+    /// Movement: the D-pad instead of the floating stick.
+    pub dpad: bool,
 }
 
 /// A button over the chat screen.
@@ -471,6 +521,61 @@ impl Layout {
     fn key_at(&self, at: [f32; 2]) -> Option<usize> {
         self.keys.iter().position(|k| inside(k.rect, at))
     }
+
+    /// The D-pad (Extra Settings' Movement): its centre and its cells' side. It sits in the move
+    /// stick's area's lower left corner (Edit HUD moves it with the area), or in the area's
+    /// middle where the area is too small for it.
+    pub(super) fn dpad(&self) -> ([f32; 2], f32) {
+        let cell = self.stick_radius / 0.8 * 0.85;
+        let [x, y, w, h] = self.stick_zone;
+        let margin = cell * 0.5;
+        let cx = (x + margin + cell * 1.5).min(x + w / 2.0);
+        let cy = (y + h - margin - cell * 1.5).max(y + h / 2.0);
+        ([cx, cy], cell)
+    }
+
+    /// The D-pad's cell under `at` as (column, row), each -1 to 1 (row -1 is the top: forward).
+    /// Off the grid: `None`, or with `clamped` the nearest cell (a finger slid off keeps going).
+    fn dpad_cell(&self, [px, py]: [f32; 2], clamped: bool) -> Option<(i8, i8)> {
+        let ([cx, cy], cell) = self.dpad();
+        let col = ((px - cx) / cell + 1.5).floor();
+        let row = ((py - cy) / cell + 1.5).floor();
+        let on = (0.0..3.0).contains(&col) && (0.0..3.0).contains(&row);
+        (on || clamped).then(|| (col.clamp(0.0, 2.0) as i8 - 1, row.clamp(0.0, 2.0) as i8 - 1))
+    }
+}
+
+/// A D-pad cell's direction on the move stick (up is forward): forward, back, left, right and
+/// the two forward diagonals; nothing for the centre and the bottom corners.
+fn dpad_direction((col, row): (i8, i8)) -> [f32; 2] {
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match (col, row) {
+        (0, -1) => [0.0, 1.0],
+        (0, 1) => [0.0, -1.0],
+        (-1, 0) => [-1.0, 0.0],
+        (1, 0) => [1.0, 0.0],
+        (-1, -1) => [-D, D],
+        (1, -1) => [D, D],
+        _ => [0.0, 0.0],
+    }
+}
+
+/// Gyro Aim: a turn of the phone (`rate`, radians a second about its own x, y and z axes, for
+/// `dt` seconds) as grabbed-mouse motion, for the window's `orientation`
+/// (`UIInterfaceOrientation`; 3 has the phone's top to the left, 4 to the right). Turning the
+/// phone right turns the view right; tilting its top edge toward you looks up, as through a
+/// camera.
+fn gyro_look([x, y, _]: [f64; 3], orientation: Option<i64>, dt: f64, speed: f32) -> [f64; 2] {
+    // Radians about the screen's up and right axes.
+    let (up, right) = match orientation {
+        Some(3) => (x, -y),
+        Some(4) => (-x, y),
+        Some(2) => (-y, -x),
+        _ => (y, x),
+    };
+    let k = GYRO_COUNTS * f64::from(speed) * dt;
+    // A positive turn about up goes left, about right tilts the top toward you.
+    [-up * k, -right * k]
 }
 
 fn inside([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {
@@ -585,6 +690,8 @@ enum Role {
     Pointer,
     /// Virtual Mouse: held still, then moved: the cursor drags with the left button down.
     PointerDrag,
+    /// On the D-pad: moves the way of the cell under it.
+    DPad,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -602,6 +709,8 @@ struct Finger {
     moved_at: Instant,
     /// Virtual Mouse: it moved past the slop (or helped scroll or right click), so it is no tap.
     travelled: bool,
+    /// D-pad: forward was tapped twice, so this finger sprints while it goes forward.
+    sprint: bool,
 }
 
 /// The fingers down and what they hold.
@@ -646,6 +755,13 @@ pub(super) struct Controls {
     pub(super) virtual_mouse: Option<[f64; 2]>,
     /// Where that cursor is (window pixels); none in the world, so each screen starts it centred.
     pub(super) cursor: Option<[f64; 2]>,
+    /// Extra Settings that change what the fingers do, set by the game before each touch.
+    pub(super) prefs: TouchPrefs,
+    /// D-pad: when a finger last let go of forward, for the double tap that sprints.
+    forward_lifted: Option<Instant>,
+    /// Gyro Aim: the gyroscope runs, and the frame it was last read.
+    gyro_on: bool,
+    gyro_at: Option<Instant>,
 }
 
 impl Controls {
@@ -777,6 +893,14 @@ impl Controls {
                 } else {
                     Role::Second
                 };
+                // D-pad: forward tapped again soon after it was let go sprints.
+                let cell = layout.dpad_cell([at[0] as f32, at[1] as f32], true);
+                let sprint = role == Role::DPad
+                    && dpad_direction(cell.unwrap_or((0, 0)))[1] > 0.0
+                    && self
+                        .forward_lifted
+                        .take()
+                        .is_some_and(|t| now.saturating_duration_since(t) <= DOUBLE_TAP);
                 self.fingers.push(Finger {
                     id,
                     role,
@@ -787,6 +911,7 @@ impl Controls {
                     speed: 0.0,
                     moved_at: now,
                     travelled: false,
+                    sprint,
                 });
                 if let Role::Key(i) = role {
                     match layout.keys[i].key {
@@ -826,6 +951,14 @@ impl Controls {
         let p = [at[0] as f32, at[1] as f32];
         if let Some(i) = layout.key_at(p) {
             return Role::Key(i);
+        }
+        // The D-pad takes the stick's place; the rest of its area turns the view.
+        if self.prefs.dpad {
+            let free = !self.fingers.iter().any(|f| f.role == Role::DPad);
+            if free && layout.dpad_cell(p, false).is_some() {
+                return Role::DPad;
+            }
+            return Role::Look;
         }
         let stick_free = !self.fingers.iter().any(|f| f.role == Role::Stick);
         if stick_free && inside(layout.stick_zone, p) {
@@ -888,6 +1021,13 @@ impl Controls {
                 out.push(Out::Wheel(lines as f32));
             }
             Role::Drag | Role::RightDrag => out.push(Out::Cursor(at)),
+            // Button Lock: a finger on a button other than Hit or Use holds still.
+            Role::Key(k)
+                if self.prefs.button_lock
+                    && !layout
+                        .keys
+                        .get(k)
+                        .is_some_and(|p| matches!(p.key, Key::Trigger(_))) => {}
             Role::Look | Role::Key(_) => {
                 if dx != 0.0 || dy != 0.0 {
                     out.push(Out::Look(dx * LOOK_SCALE, dy * LOOK_SCALE));
@@ -938,7 +1078,7 @@ impl Controls {
                 }
                 out.push(Out::Wheel(ty as f32 / layout.line));
             }
-            Role::Stick | Role::Second | Role::Escape => {}
+            Role::Stick | Role::DPad | Role::Second | Role::Escape => {}
         }
     }
 
@@ -1010,8 +1150,21 @@ impl Controls {
                     out.push(Out::Keys(keys, false));
                 }
             }
+            // D-pad: forward let go, for the double tap that sprints.
+            Role::DPad if ended => {
+                let cell = layout.dpad_cell([at[0] as f32, at[1] as f32], true);
+                if dpad_direction(cell.unwrap_or((0, 0)))[1] > 0.0 {
+                    self.forward_lifted = Some(now);
+                }
+            }
             _ => {}
         }
+    }
+
+    /// The D-pad's cell a finger holds, for drawing it.
+    pub(super) fn dpad_held(&self, layout: &Layout) -> Option<(i8, i8)> {
+        let f = self.fingers.iter().find(|f| f.role == Role::DPad)?;
+        layout.dpad_cell([f.last[0] as f32, f.last[1] as f32], true)
     }
 
     /// What the fingers hold, from scratch.
@@ -1030,11 +1183,22 @@ impl Controls {
                     // Up is positive on a pad, down on the glass.
                     let y = ((f.start[1] - f.last[1]) / r) as f32;
                     let length = x.hypot(y);
-                    if length > SPRINT_AT {
+                    // Auto Sprint: at the stick's edge, mostly forward.
+                    let auto =
+                        self.prefs.auto_sprint && length >= AUTO_SPRINT_AT && y >= length * 0.7;
+                    if length > SPRINT_AT || auto {
                         held.set(Button::LeftStick, true);
                     }
                     let shrink = if length > 1.0 { 1.0 / length } else { 1.0 };
                     held.left = [x * shrink, y * shrink];
+                }
+                Role::DPad => {
+                    let cell = layout.dpad_cell([f.last[0] as f32, f.last[1] as f32], true);
+                    let way = dpad_direction(cell.unwrap_or((0, 0)));
+                    if f.sprint && way[1] > 0.0 {
+                        held.set(Button::LeftStick, true);
+                    }
+                    held.left = way;
                 }
                 _ => {}
             }
@@ -1130,7 +1294,25 @@ impl Game<'_> {
             return;
         };
         let at = [at[0] as f32, at[1] as f32];
-        if let Some((layouts, active)) = editor.touch(touch.id, touch.phase, at, fsize, &defaults) {
+        let done = editor.touch(touch.id, touch.phase, at, fsize, &defaults);
+        // Copy and Paste: the clipboard is the system's.
+        match editor.request.take() {
+            Some(super::touch_editor::Request::Copy(code)) => {
+                #[cfg(target_os = "ios")]
+                horizon_threads::ios_pasteboard::set(&code);
+                log::info!("Horizon: Edit HUD copied the layout {code}");
+                editor.note = Some("Layout copied: paste the code anywhere to share it");
+            }
+            Some(super::touch_editor::Request::Paste) => {
+                #[cfg(target_os = "ios")]
+                let text = horizon_threads::ios_pasteboard::get();
+                #[cfg(not(target_os = "ios"))]
+                let text: Option<String> = None;
+                editor.paste(text.and_then(|t| parse_layout_code(&t, &defaults)));
+            }
+            None => {}
+        }
+        if let Some((layouts, active)) = done {
             // A layout like the default is no layout: it follows the game's later changes.
             let layouts: Vec<Option<HudLayout>> = layouts
                 .into_iter()
@@ -1213,6 +1395,7 @@ impl Game<'_> {
         // the chat while the keyboard is up (`chat_lift`): the pointer is in its pixels.
         let [inset_left, inset_top] = self.touch_origin(size);
         self.touch.virtual_mouse = self.virtual_mouse(size);
+        self.touch.prefs = touch_prefs();
         // The chat screen's own buttons.
         if self.chat_open() && touch.phase == TouchPhase::Started {
             let p = [at[0] as f32, at[1] as f32];
@@ -1297,11 +1480,48 @@ impl Game<'_> {
             let origin = self.touch_origin(size);
             self.touch_outs(event_loop, id, vec![Out::Cursor(centre)], origin);
         }
+        self.gyro_frame();
         let outs = self.touch.fling_frame(Instant::now());
         if outs.is_empty() {
             return;
         }
         self.touch_outs(event_loop, id, outs, [0.0, 0.0]);
+    }
+
+    /// Gyro Aim, each frame: the gyroscope runs while the player is in the world with it on, and
+    /// the phone's turn since the last frame turns the view.
+    fn gyro_frame(&mut self) {
+        let speed = horizon_client::ios_extras::gyro_aim();
+        let want = speed > 0.0 && self.touch_world() && self.pending_save.is_none();
+        if want != self.touch.gyro_on {
+            self.touch.gyro_on = want;
+            self.touch.gyro_at = None;
+            #[cfg(target_os = "ios")]
+            match horizon_threads::ios_sensors::gyro(want) {
+                Ok(()) if want => log::info!("Horizon iOS: Gyro Aim is reading the gyroscope"),
+                Ok(()) => {}
+                Err(e) => log::warn!("Horizon iOS: Gyro Aim can't run: {e}"),
+            }
+        }
+        if !want {
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .touch
+            .gyro_at
+            .map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f64().min(0.1));
+        self.touch.gyro_at = Some(now);
+        #[cfg(target_os = "ios")]
+        if let Some(rate) = horizon_threads::ios_sensors::rotation_rate() {
+            let orientation = horizon_threads::ios_sensors::interface_orientation();
+            let [x, y] = gyro_look(rate, orientation, dt, speed);
+            if x != 0.0 || y != 0.0 {
+                self.mouse.add_motion(x, y);
+            }
+        }
+        #[cfg(not(target_os = "ios"))]
+        let _ = dt;
     }
 
     /// Does what the fingers asked: pointer events (moved out of the safe area's `inset`), turns
@@ -1313,11 +1533,14 @@ impl Game<'_> {
         outs: Vec<Out>,
         [inset_left, inset_top]: [f32; 2],
     ) {
+        let scroll = horizon_client::ios_extras::scroll_speed();
         for out in outs {
             let out = match out {
                 Out::Cursor([x, y]) => {
                     Out::Cursor([x - f64::from(inset_left), y - f64::from(inset_top)])
                 }
+                // Extra Settings' Scroll Speed.
+                Out::Wheel(lines) => Out::Wheel(lines * scroll),
                 out => out,
             };
             match (out, out.window_event()) {
@@ -1441,7 +1664,11 @@ impl Game<'_> {
             rgba(255, 255, 255, 18)
         };
         batch.fill(atlas, zx, zy, zw, zh, zone);
-        let note = "Move stick area";
+        let note = if horizon_client::ios_extras::dpad() {
+            "D-pad area"
+        } else {
+            "Move stick area"
+        };
         batch.text(atlas, note, zx + 6.0, zy + 6.0, rgba(255, 255, 255, 140), true);
         let esc_fill = if editor.selected == Some(Sel::Esc) {
             selected
@@ -1486,7 +1713,9 @@ impl Game<'_> {
             };
             plate(batch, r, fill, &label);
         }
-        let hint = if editor.picking {
+        let hint = if let Some(note) = editor.note {
+            note
+        } else if editor.picking {
             "Tap a button to add it"
         } else {
             match editor.selected {
@@ -1597,6 +1826,10 @@ impl Game<'_> {
             let tw = HudBatch::text_width(atlas, key.label);
             batch.text(atlas, key.label, x + (w - tw) / 2.0, y + (h - 8.0) / 2.0, ink, true);
         }
+        if horizon_client::ios_extras::dpad() {
+            let held = self.touch.dpad_held(&layout);
+            draw_dpad(batch, atlas, &layout, held, [idle, down, edge, ink]);
+        }
         if let Some((base, knob)) = self.touch.stick() {
             let r = layout.stick_radius / s;
             let [bx, by] = base.map(|v| v as f32 / s);
@@ -1614,6 +1847,68 @@ impl Game<'_> {
                 k * 2.0,
                 down,
             );
+        }
+    }
+}
+
+/// The Extra Settings the fingers follow.
+fn touch_prefs() -> TouchPrefs {
+    use horizon_client::ios_extras as extras;
+    TouchPrefs {
+        auto_sprint: extras::auto_sprint(),
+        button_lock: extras::button_lock(),
+        dpad: extras::dpad(),
+    }
+}
+
+/// The D-pad: forward, back, left and right; the forward diagonals while forward is held, as
+/// Bedrock shows them. `held` is the cell a finger is on; `[idle, down, edge, ink]` the colours
+/// the buttons use.
+fn draw_dpad(
+    batch: &mut HudBatch,
+    atlas: &horizon_client::hud::HudAtlas,
+    layout: &Layout,
+    held: Option<(i8, i8)>,
+    [idle, down, edge, ink]: [u32; 4],
+) {
+    let s = batch.scale;
+    let ([cx, cy], cell) = layout.dpad();
+    let forward = held.is_some_and(|c| c.1 == -1);
+    let cells: &[(i8, i8)] = if forward {
+        &[(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1)]
+    } else {
+        &[(0, -1), (0, 1), (-1, 0), (1, 0)]
+    };
+    let side = cell / s;
+    for &(col, row) in cells {
+        let x = (cx + (f32::from(col) - 0.5) * cell) / s;
+        let y = (cy + (f32::from(row) - 0.5) * cell) / s;
+        let (x, y, w) = (x + 1.0, y + 1.0, side - 2.0);
+        batch.fill(atlas, x - 1.0, y - 1.0, w + 2.0, w + 2.0, edge);
+        let fill = if held == Some((col, row)) { down } else { idle };
+        batch.fill(atlas, x, y, w, w, fill);
+        // An arrowhead the way the cell moves, a third of the cell across.
+        let (mx, my) = (x + w / 2.0, y + w / 2.0);
+        let half = (w * 0.18).max(2.0);
+        let rows = (half * 1.2).round().max(2.0) as i32;
+        let point = match (col, row) {
+            (0, 1) => 1,
+            (-1, 0) => 2,
+            (1, 0) => 3,
+            _ => 0,
+        };
+        // The diagonals' arrowheads point forward, off centre toward their side.
+        let mx = mx + f32::from(col) * f32::from(u8::from(row == -1)) * w * 0.12;
+        for r in 0..rows {
+            let t = (r + 1) as f32 / rows as f32;
+            let span = (half * 2.0 * t).max(1.0);
+            let step = r as f32 - rows as f32 / 2.0;
+            match point {
+                0 => batch.fill(atlas, mx - span / 2.0, my + step, span, 1.0, ink),
+                1 => batch.fill(atlas, mx - span / 2.0, my - step - 1.0, span, 1.0, ink),
+                2 => batch.fill(atlas, mx + step, my - span / 2.0, 1.0, span, ink),
+                _ => batch.fill(atlas, mx - step - 1.0, my - span / 2.0, 1.0, span, ink),
+            }
         }
     }
 }
@@ -2102,5 +2397,132 @@ mod tests {
         assert_eq!(c.poll(), PadState::default());
         // The old stick finger lifting does nothing.
         assert!(c.touch(1, TouchPhase::Ended, [400.0, 700.0], t0, false, &l).is_empty());
+    }
+
+    #[test]
+    fn auto_sprint_sprints_at_the_sticks_edge_going_forward() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = Controls::default();
+        c.prefs.auto_sprint = true;
+        let base = [400.0, 900.0];
+        let r = f64::from(l.stick_radius);
+        c.touch(1, TouchPhase::Started, base, t0, true, &l);
+        c.touch(1, TouchPhase::Moved, [base[0], base[1] - r * 0.98], t0, true, &l);
+        assert!(c.poll().held(Button::LeftStick));
+        // Not halfway, nor at the edge sideways.
+        c.touch(1, TouchPhase::Moved, [base[0], base[1] - r * 0.6], t0, true, &l);
+        assert!(!c.poll().held(Button::LeftStick));
+        c.touch(1, TouchPhase::Moved, [base[0] + r, base[1]], t0, true, &l);
+        assert!(!c.poll().held(Button::LeftStick));
+        // Off: only past the edge, as before.
+        c.prefs.auto_sprint = false;
+        c.touch(1, TouchPhase::Moved, [base[0], base[1] - r], t0, true, &l);
+        assert!(!c.poll().held(Button::LeftStick));
+    }
+
+    #[test]
+    fn button_lock_keeps_jump_still_but_hit_still_turns_the_view() {
+        let (l, t0) = (layout(), Instant::now());
+        let mut c = Controls::default();
+        c.prefs.button_lock = true;
+        let jump = centre(&l, "Jump");
+        c.touch(1, TouchPhase::Started, jump, t0, true, &l);
+        let moved = c.touch(1, TouchPhase::Moved, [jump[0] + 30.0, jump[1]], t0, true, &l);
+        assert!(moved.is_empty(), "{moved:?}");
+        assert!(c.poll().held(Button::South));
+        let hit = centre(&l, "Hit");
+        c.touch(2, TouchPhase::Started, hit, t0, true, &l);
+        let moved = c.touch(2, TouchPhase::Moved, [hit[0] + 4.0, hit[1]], t0, true, &l);
+        assert_eq!(moved, [Out::Look(4.0 * LOOK_SCALE, 0.0)]);
+    }
+
+    #[test]
+    fn the_dpad_moves_the_way_of_the_cell_under_the_finger_and_a_double_tap_sprints() {
+        let (l, t0) = (layout(), Instant::now());
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut c = Controls::default();
+        c.prefs.dpad = true;
+        let ([cx, cy], cell) = l.dpad();
+        // It sits in the stick's area, clear of the buttons and on the screen.
+        let [zx, zy, zw, zh] = l.stick_zone;
+        assert!(cx - cell * 1.5 >= zx && cx + cell * 1.5 <= zx + zw);
+        assert!(cy - cell * 1.5 >= zy && cy + cell * 1.5 <= zy + zh);
+        for k in &l.keys {
+            let [x, y, w, h] = k.rect;
+            let apart = x >= cx + cell * 1.5 || x + w <= cx - cell * 1.5 || y >= cy + cell * 1.5
+                || y + h <= cy - cell * 1.5;
+            assert!(apart, "{} over the D-pad", k.label);
+        }
+        let at = |col: f32, row: f32| [f64::from(cx + col * cell), f64::from(cy + row * cell)];
+        // Off the D-pad, the rest of the stick's area turns the view.
+        c.touch(9, TouchPhase::Started, [800.0, 500.0], t0, true, &l);
+        let moved = c.touch(9, TouchPhase::Moved, [810.0, 500.0], t0, true, &l);
+        assert_eq!(moved, [Out::Look(10.0 * LOOK_SCALE, 0.0)]);
+        c.touch(9, TouchPhase::Ended, [810.0, 500.0], t0, true, &l);
+        // Forward, then slid to the forward right, then off the grid: it keeps going that way.
+        c.touch(1, TouchPhase::Started, at(0.0, -1.0), ms(0), true, &l);
+        let pad = c.poll();
+        assert_eq!(pad.left, [0.0, 1.0]);
+        assert!(!pad.held(Button::LeftStick));
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        c.touch(1, TouchPhase::Moved, at(1.0, -1.0), ms(10), true, &l);
+        assert_eq!(c.poll().left, [d, d]);
+        c.touch(1, TouchPhase::Moved, at(3.0, -1.0), ms(20), true, &l);
+        assert_eq!(c.poll().left, [d, d]);
+        c.touch(1, TouchPhase::Moved, at(0.0, 1.0), ms(30), true, &l);
+        assert_eq!(c.poll().left, [0.0, -1.0]);
+        // The centre stands still.
+        c.touch(1, TouchPhase::Moved, at(0.0, 0.0), ms(40), true, &l);
+        assert_eq!(c.poll().left, [0.0, 0.0]);
+        // Forward let go and tapped again at once: it sprints while it goes forward.
+        c.touch(1, TouchPhase::Moved, at(0.0, -1.0), ms(45), true, &l);
+        c.touch(1, TouchPhase::Ended, at(0.0, -1.0), ms(50), true, &l);
+        c.touch(2, TouchPhase::Started, at(0.0, -1.0), ms(200), true, &l);
+        let pad = c.poll();
+        assert!(pad.held(Button::LeftStick) && pad.left == [0.0, 1.0], "{pad:?}");
+        c.touch(2, TouchPhase::Moved, at(-1.0, 0.0), ms(250), true, &l);
+        let pad = c.poll();
+        assert!(!pad.held(Button::LeftStick) && pad.left == [-1.0, 0.0], "{pad:?}");
+        c.touch(2, TouchPhase::Ended, at(-1.0, 0.0), ms(300), true, &l);
+        // A second tap too late doesn't.
+        c.touch(3, TouchPhase::Started, at(0.0, -1.0), ms(300), true, &l);
+        c.touch(3, TouchPhase::Ended, at(0.0, -1.0), ms(400), true, &l);
+        c.touch(4, TouchPhase::Started, at(0.0, -1.0), ms(900), true, &l);
+        assert!(!c.poll().held(Button::LeftStick));
+        assert_eq!(c.dpad_held(&l), Some((0, -1)));
+    }
+
+    #[test]
+    fn gyro_turns_the_view_the_way_the_phone_turns() {
+        // The phone's top to the left (3): turning it right is a turn about its x axis, negative.
+        let [x, y] = gyro_look([-1.0, 0.0, 0.0], Some(3), 0.1, 1.0);
+        assert!(x > 0.0 && y == 0.0, "{x} {y}");
+        // One to one at Low: a tenth of a radian is 5.73 degrees, 0.15 degrees a count.
+        assert!((x - 0.1 * GYRO_COUNTS).abs() < 1e-9);
+        // Its top edge tilted toward you looks up.
+        let [_, up] = gyro_look([0.0, -1.0, 0.0], Some(3), 0.1, 1.0);
+        assert!(up < 0.0);
+        // Held the other way round, the phone's axes are too.
+        assert_eq!(
+            gyro_look([1.0, 1.0, 0.0], Some(4), 0.1, 1.0),
+            gyro_look([-1.0, -1.0, 0.0], Some(3), 0.1, 1.0)
+        );
+        // A higher speed turns further; no time, no turn; a roll alone turns nothing.
+        let [fast, _] = gyro_look([-1.0, 0.0, 0.0], Some(3), 0.1, 3.5);
+        assert!((fast - x * 3.5).abs() < 1e-9);
+        assert_eq!(gyro_look([1.0, 1.0, 0.0], Some(3), 0.0, 2.0), [0.0, 0.0]);
+        assert_eq!(gyro_look([0.0, 0.0, 5.0], Some(3), 0.1, 2.0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_layout_code_survives_a_round_trip_and_junk_is_no_layout() {
+        let hud = layout().hud(SIZE);
+        let code = layout_code(&hud);
+        assert!(code.starts_with(CODE_PREFIX) && !code.contains(char::is_whitespace));
+        assert_eq!(parse_layout_code(&code, &hud), Some(hud.clone()));
+        assert_eq!(parse_layout_code(&format!("{CODE_PREFIX}!!!"), &hud), None);
+        // `{}`: no buttons.
+        assert_eq!(parse_layout_code(&format!("{CODE_PREFIX}e30="), &hud), None);
+        assert_eq!(parse_layout_code("hello", &hud), None);
     }
 }

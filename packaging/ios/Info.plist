@@ -78,6 +78,16 @@
 	<true/>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
+	<!-- Game Mode (more of the chips for the game, lower controller and AirPods latency) is for
+	     apps that say they are games and support it; sideloaded apps get it too.
+	     LSSupportsGameMode is the key now; GCSupportsGameMode, which it replaced, stays for the
+	     iOS 18 releases that still read it. -->
+	<key>LSSupportsGameMode</key>
+	<true/>
+	<key>GCSupportsGameMode</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>

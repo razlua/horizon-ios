@@ -2,6 +2,8 @@
 //! on a thread of its own so the game never waits on it.
 use std::sync::mpsc::{self, Receiver, Sender};
 
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(test, target_os = "linux"))]
@@ -11,7 +13,7 @@ mod mac;
 #[cfg(windows)]
 mod windows;
 
-/// A platform's speech (`NarratorWindows`, `NarratorMac`, `NarratorLinux`),
+/// A platform's speech (`NarratorWindows`, `NarratorMac`, `NarratorLinux`, and Ferrite's iOS one),
 /// used only on the thread that opened it.
 pub trait Speech {
     /// `say`: `interrupt` drops what is queued and cuts off what is being said.
@@ -32,6 +34,8 @@ fn open() -> Result<Box<dyn Speech>, String> {
     return mac::Synthesizer::open().map(|s| Box::new(s) as Box<dyn Speech>);
     #[cfg(target_os = "linux")]
     return linux::Flite::open().map(|s| Box::new(s) as Box<dyn Speech>);
+    #[cfg(target_os = "ios")]
+    return ios::Synthesizer::open().map(|s| Box::new(s) as Box<dyn Speech>);
     #[allow(unreachable_code)]
     Err(format!("Unsupported platform {}", std::env::consts::OS))
 }

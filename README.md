@@ -84,8 +84,22 @@ On iPhones with ProMotion it runs at the screen's full 120 Hz.
   you stop it or the villager runs out.
 - Extra Settings (Ferrite), under Options and Edit HUD on the main menu, has the port's own
   settings: Safe Area (the HUD, menus and buttons stay clear of the Dynamic Island and the home
-  bar, while backgrounds still fill the screen), button opacity, touch look speed, keeping the
-  screen on, Speed Trade's speed and mode, and Virtual Mouse.
+  bar, while backgrounds still fill the screen), button opacity, touch look speed, Movement
+  (stick or D-pad), Auto Sprint, Button Lock, Gyro Aim, Virtual Mouse, Scroll Speed, keeping the
+  screen on, Heat Guard, and Speed Trade's speed and mode.
+- Movement: D-pad swaps the floating stick for Bedrock's fixed D-pad, with the forward
+  diagonals while you hold forward. Tap forward twice to sprint.
+- Auto Sprint sprints when the stick is pushed all the way forward, without reaching past its
+  edge. Button Lock keeps buttons like Jump from turning the view when your thumb slides; Hit
+  and Use still do, so mining follows your thumb.
+- Gyro Aim turns the view when you turn the phone (Low is one to one, then Medium and High).
+  Tilt the top edge toward you to look up.
+- Heat Guard (on by default) lowers the frame rate, the world's resolution and the render
+  distance while the iPhone runs hot, and brings them back a step at a time once it cools.
+  Your saved settings don't change.
+- Edit HUD's Copy puts your layout on the clipboard as a code you can share, and Paste loads one,
+  even from a whole pasted message. Buttons go smaller and bigger than before.
+- The narrator (Options → Accessibility) reads chat and menus aloud with the iPhone's own voice.
 - With Virtual Mouse on, a finger in menus moves a cursor, as on a trackpad. Tap to click under
   the cursor, hold still then slide to drag, and tap with a second finger to right-click or slide
   it up and down to scroll.
@@ -280,7 +294,6 @@ Built with assistance from Claude (Anthropic's AI). It isn't vibecoded.
 
 - Controllers, keyboards and mice are new and lightly tested. On iPad the pointer locks to the
   game in the world only while Ferrite fills the screen (not in Split View or Stage Manager).
-- There's no narrator (text-to-speech).
 - In voice chat, the phone's speaker can be heard through the microphone. Headphones, or push to
   talk, avoid the echo.
 - The game draws edge to edge by default, so part of it can end up under the Dynamic Island, the

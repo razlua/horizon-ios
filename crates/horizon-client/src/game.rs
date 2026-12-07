@@ -142,6 +142,7 @@ mod golems;
 mod growth;
 mod hand;
 mod headless;
+mod heat;
 mod ime;
 mod initial_spawn;
 mod input_trace;
@@ -3038,6 +3039,8 @@ struct Game<'a> {
     memory_meter: std::cell::RefCell<horizon_client::debug_overlay::MemoryMeter>,
     /// How far memory holds the game below the player's settings (`game/ram_limit.rs`).
     ram_limit: horizon_client::ram_limit::Governor,
+    /// How far a hot phone holds the game below the player's settings (`game/heat.rs`).
+    heat: heat::HeatGuard,
     /// `Minecraft.gpuUtilization`: the last timed frame's GPU time over its
     /// CPU time, in percent.
     gpu_utilization: f64,
@@ -19352,6 +19355,7 @@ impl<'a> Game<'a> {
             debug_options: None,
             memory_meter: Default::default(),
             ram_limit: Default::default(),
+            heat: Default::default(),
             gpu_utilization: 0.0,
             rendered_mobs: Default::default(),
             spawn_counts: HashMap::new(),

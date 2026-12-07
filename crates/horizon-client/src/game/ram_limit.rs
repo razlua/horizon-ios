@@ -9,9 +9,11 @@ use std::time::Instant;
 const MIB: u64 = 1024 * 1024;
 
 impl Game<'_> {
-    /// The render distance in use: the player's, unless memory holds it lower.
+    /// The render distance in use: the player's, unless memory or a hot phone (Heat Guard) holds
+    /// it lower.
     pub(super) fn render_distance_in_use(&self) -> i32 {
-        self.ram_limit.distance(self.settings.render_distance)
+        self.heat
+            .distance(self.ram_limit.distance(self.settings.render_distance))
     }
 
     /// Once a second, on the window's game while a world is open.
@@ -82,7 +84,7 @@ impl Game<'_> {
 
     /// The streaming radius follows the distance in use, within what the server sends; the server
     /// hears of it with the next `ClientInformation` or `set_distances`.
-    fn apply_render_distance_in_use(&mut self) {
+    pub(super) fn apply_render_distance_in_use(&mut self) {
         let distance = self.render_distance_in_use();
         self.streaming.radius = match &self.remote {
             Some(r) if r.logged_in => distance.min(r.view_distance + 1).max(2),
