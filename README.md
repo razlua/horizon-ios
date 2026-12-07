@@ -85,7 +85,14 @@ On iPhones with ProMotion it runs at the screen's full 120 Hz.
 - Extra Settings (Ferrite), under Options and Edit HUD on the main menu, has the port's own
   settings: Safe Area (the HUD, menus and buttons stay clear of the Dynamic Island and the home
   bar, while backgrounds still fill the screen), button opacity, touch look speed, keeping the
-  screen on, and Speed Trade's speed and mode.
+  screen on, Speed Trade's speed and mode, and Virtual Mouse.
+- With Virtual Mouse on, a finger in menus moves a cursor, as on a trackpad. Tap to click under
+  the cursor, hold still then slide to drag, and tap with a second finger to right-click or slide
+  it up and down to scroll.
+- The launcher's Settings tab sets the frame rate cap (Max takes Ferrite's off; the screen still
+  shows at most its own rate, 120 on ProMotion iPhones), the world's resolution (100, 85 or
+  70 percent: fewer pixels for the GPU) and a frame rate counter that also says how many frames a
+  second the iPhone could make.
 - 59 native mods from [Horizon's registry](https://github.com/horizon-rust/horizon-mods) come
   built in: minimaps, Zoom, AppleSkin, Freelook, JEI, waypoints, keystrokes, HUD mods and more
   ([NATIVE_MODS.md](NATIVE_MODS.md) lists them with their licenses). They all start off. Turn on
